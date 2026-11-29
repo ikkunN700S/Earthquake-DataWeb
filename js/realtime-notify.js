@@ -157,7 +157,7 @@ function processIncomingData(data, source = 'Unknown') {
     }
 }
 
-function showRealtimePopup(title, content, typeClass = '', duration = 60000) {
+function showRealtimePopup(title, contentNode, typeClass = '', duration = 60000) {
     const container = document.getElementById('realtime-notification-container');
     if (!container) return;
 
@@ -168,17 +168,33 @@ function showRealtimePopup(title, content, typeClass = '', duration = 60000) {
 
     const popup = document.createElement('div');
     popup.className = `realtime-popup ${typeClass}`;
-    
     popup.style.position = 'relative';
     popup.style.zIndex = '20000';
     popup.style.userSelect = 'none';
     popup.style.touchAction = 'pan-y';
-    
-    popup.innerHTML = `
-        <div class="popup-close-btn" style="position: absolute; top: 10px; right: 15px; z-index: 20001; cursor: pointer; font-size: 16px;">✖</div>
-        <div class="realtime-popup-title" style="padding-right: 20px;">${title}</div>
-        <div class="realtime-popup-content">${content}</div>
-    `;
+
+    // 閉じるボタン
+    const closeBtn = document.createElement('div');
+    closeBtn.className = 'popup-close-btn';
+    closeBtn.style.cssText = 'position: absolute; top: 10px; right: 15px; z-index: 20001; cursor: pointer; font-size: 16px;';
+    closeBtn.textContent = '✖';
+
+    // タイトル（textContentで安全に挿入）
+    const titleEl = document.createElement('div');
+    titleEl.className = 'realtime-popup-title';
+    titleEl.style.paddingRight = '20px';
+    titleEl.textContent = title;
+
+    // 本文
+    const contentEl = document.createElement('div');
+    contentEl.className = 'realtime-popup-content';
+    if (contentNode instanceof Node) {
+        contentEl.appendChild(contentNode);
+    } else {
+        contentEl.textContent = String(contentNode);
+    }
+
+    popup.append(closeBtn, titleEl, contentEl);
 
     const closePopupWithAnimation = () => {
         const currentTransform = popup.style.transform || 'translateX(0px)';
@@ -198,7 +214,6 @@ function showRealtimePopup(title, content, typeClass = '', duration = 60000) {
         };
     };
 
-    const closeBtn = popup.querySelector('.popup-close-btn');
     closeBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         closePopupWithAnimation();
@@ -397,7 +412,7 @@ function handleEarthquakeEvent(eq) {
     const scaleStr = scaleMap[scaleNum] || (scaleNum === -1 ? '調査中' : '不明');
 
     let magnitude = "不明";
-    if (eq.hypocenter && eq.hypocenter.magnitude !== -1) {
+    if (eq.hypocenter && typeof eq.hypocenter.magnitude === 'number' && eq.hypocenter.magnitude !== -1) {
         magnitude = `M${eq.hypocenter.magnitude.toFixed(1)}`;
     } else if (eq.hypocenter && eq.hypocenter.magnitude === -1) {
         magnitude = "調査中";
@@ -418,37 +433,59 @@ function handleEarthquakeEvent(eq) {
     if (scaleNum >= 45) typeClass = 'intensity-high';
     else if (scaleNum >= 30) typeClass = 'intensity-mid';
 
-    let tsunamiInfo = '';
-    switch (eq.domesticTsunami) {
-        case 'Warning': tsunamiInfo = '<div class="tsunami-warning-text">⚠️ 津波警報等発表中</div>'; break;
-        case 'Checking': tsunamiInfo = '<div style="color: #ffa502; margin-top: 5px;">⚠️ 津波の有無を調査中</div>'; break;
-        case 'NonDestructive': tsunamiInfo = '<div style="color: #2ed573; margin-top: 5px;">若干の海面変動あり（被害なし）</div>'; break;
-        case 'None': tsunamiInfo = '<div style="color: #a4b0be; margin-top: 5px;">津波の心配なし</div>'; break;
-        case 'Unknown': tsunamiInfo = '<div style="color: #a4b0be; margin-top: 5px;">津波の影響は不明</div>'; break;
+    const fragment = document.createDocumentFragment();
+
+    const nameEl = document.createElement('strong');
+    nameEl.textContent = name;
+    fragment.append(nameEl, ' を震源とする地震がありました。', document.createElement('br'));
+
+    const scaleEl = document.createElement('strong');
+    scaleEl.style.fontSize = '18px';
+    scaleEl.textContent = scaleStr;
+    fragment.append('最大震度: ', scaleEl, ` (規模: ${magnitude}， 深さ: ${depthStr})`, document.createElement('br'));
+
+    const tsunamiConfig = {
+        Warning:        { text: '⚠️ 津波警報等発表中', className: 'tsunami-warning-text' },
+        Checking:       { text: '⚠️ 津波の有無を調査中', color: '#ffa502' },
+        NonDestructive: { text: '若干の海面変動あり（被害なし）', color: '#2ed573' },
+        None:           { text: '津波の心配なし', color: '#a4b0be' },
+        Unknown:        { text: '津波の影響は不明', color: '#a4b0be' }
+    }[eq.domesticTsunami];
+
+    if (tsunamiConfig) {
+        const tsunamiEl = document.createElement('div');
+        if (tsunamiConfig.className) {
+            tsunamiEl.className = tsunamiConfig.className;
+        } else {
+            tsunamiEl.style.color = tsunamiConfig.color;
+            tsunamiEl.style.marginTop = '5px';
+        }
+        tsunamiEl.textContent = tsunamiConfig.text;
+        fragment.append(tsunamiEl);
     }
 
-    const content = `
-        <strong>${name}</strong> を震源とする地震がありました。<br>
-        最大震度: <strong style="font-size: 18px;">${scaleStr}</strong> (規模: ${magnitude}， 深さ: ${depthStr})<br>
-        ${tsunamiInfo}
-        <span style="font-size: 11px; color: #a4b0be; margin-top: 4px; display: block;">発生時刻: ${time}</span>
-    `;
+    const timeEl = document.createElement('span');
+    timeEl.style.cssText = 'font-size: 11px; color: #a4b0be; margin-top: 4px; display: block;';
+    timeEl.textContent = `発生時刻: ${time}`;
+    fragment.append(timeEl);
 
     let displayTime = 60000;
     if (scaleNum >= 45 || eq.domesticTsunami === 'Warning') {
         displayTime = 0;
     }
 
-    showRealtimePopup('地震情報 (速報)', content, typeClass, displayTime);
+    showRealtimePopup('地震情報 (速報)', fragment, typeClass, displayTime);
 }
 
 function handleEEWEvent(eew) {
     const areaName = eew.earthquake?.hypocenter?.name || '不明な地域';
-    const content = `
-        <strong>${areaName}</strong> 付近で地震発生。<br>
-        強い揺れに警戒してください！
-    `;
-    showRealtimePopup('⚠️ 緊急地震速報 (警報)', content, 'eew-alert', 0);
+
+    const fragment = document.createDocumentFragment();
+    const areaEl = document.createElement('strong');
+    areaEl.textContent = areaName;
+    fragment.append(areaEl, ' 付近で地震発生。', document.createElement('br'), '強い揺れに警戒してください！');
+
+    showRealtimePopup('⚠️ 緊急地震速報 (警報)', fragment, 'eew-alert', 0);
 }
 
 function handleTsunamiEvent(data) {
@@ -458,11 +495,13 @@ function handleTsunamiEvent(data) {
     }
 
     if (!data.areas || data.areas.length === 0) {
-        const defaultContent = `
-            <strong style="color: #ffda79; font-size: 16px;">津波警報・注意報が発表されました。</strong><br>
-            海岸や川の河口付近から直ちに離れてください！
-        `;
-        showRealtimePopup('🌊 津波情報', defaultContent, 'tsunami-alert', 0);
+        const fragment = document.createDocumentFragment();
+        const leadEl = document.createElement('strong');
+        leadEl.style.cssText = 'color: #ffda79; font-size: 16px;';
+        leadEl.textContent = '津波警報・注意報が発表されました。';
+        fragment.append(leadEl, document.createElement('br'), '海岸や川の河口付近から直ちに離れてください！');
+
+        showRealtimePopup('🌊 津波情報', fragment, 'tsunami-alert', 0);
         return;
     }
 
@@ -473,30 +512,44 @@ function handleTsunamiEvent(data) {
         'Watch':        { label: '津波予報', color: '#2ed573', bg: 'rgba(46, 213, 115, 0.2)' }
     };
 
-    let areaHtml = '<div style="margin-top: 10px; font-size: 13px;">';
+    const fragment = document.createDocumentFragment();
+    fragment.append('海岸や川の河口付近から直ちに離れてください！', document.createElement('br'));
+
+    const areaListEl = document.createElement('div');
+    areaListEl.style.cssText = 'margin-top: 10px; font-size: 13px;';
 
     data.areas.forEach(area => {
         const gradeInfo = gradeMap[area.grade] || { label: '不明', color: '#fff', bg: 'transparent' };
-        const immediateMark = area.immediate ? '<span style="color:#ff4757; font-weight:bold;">[到達中]</span> ' : '';
 
-        areaHtml += `
-            <div style="margin-bottom: 4px; padding: 4px; background: ${gradeInfo.bg}; border-left: 3px solid ${gradeInfo.color};">
-                <strong style="color: ${gradeInfo.color}; display: inline-block; width: 80px;">${gradeInfo.label}</strong>
-                ${immediateMark}${area.name}
-            </div>
-        `;
+        const rowEl = document.createElement('div');
+        rowEl.style.cssText = `margin-bottom: 4px; padding: 4px; background: ${gradeInfo.bg}; border-left: 3px solid ${gradeInfo.color};`;
+
+        const labelEl = document.createElement('strong');
+        labelEl.style.cssText = `color: ${gradeInfo.color}; display: inline-block; width: 80px;`;
+        labelEl.textContent = gradeInfo.label;
+        rowEl.append(labelEl, ' ');
+
+        if (area.immediate) {
+            const immEl = document.createElement('span');
+            immEl.style.cssText = 'color: #ff4757; font-weight: bold;';
+            immEl.textContent = '[到達中]';
+            rowEl.append(immEl, ' ');
+        }
+
+        rowEl.append(document.createTextNode(area.name || ''));
+        areaListEl.append(rowEl);
     });
-    areaHtml += '</div>';
 
-    const content = `
-        海岸や川の河口付近から直ちに離れてください！<br>
-        ${areaHtml}
-        <span style="font-size: 11px; color: #ced6e0; display: block; margin-top: 8px;">
-            発表: ${data.issue.source} (${data.time.replace(/:\d{2}$/, '')})
-        </span>
-    `;
+    fragment.append(areaListEl);
 
-    showRealtimePopup('🌊 津波警報・注意報', content, 'tsunami-alert', 0);
+    const issueEl = document.createElement('span');
+    issueEl.style.cssText = 'font-size: 11px; color: #ced6e0; display: block; margin-top: 8px;';
+    const sourceText = data.issue?.source || '気象庁';
+    const timeText = data.time ? data.time.replace(/:\d{2}$/, '') : '不明';
+    issueEl.textContent = `発表: ${sourceText} (${timeText})`;
+    fragment.append(issueEl);
+
+    showRealtimePopup('🌊 津波警報・注意報', fragment, 'tsunami-alert', 0);
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -573,24 +626,12 @@ function parseAdvisoryCsv(text) {
 function parseAdvisoryDate(timeStr) {
     if (!timeStr) return null;
     const trimmed = timeStr.trim();
-    // すでにタイムゾーン情報を含むISO形式ならそのまま変換
     let date = new Date(trimmed);
     if (!isNaN(date.getTime())) return date;
 
-    // "2026/11/27 18:00:00" などの形式をJSTとして解釈
     const normalized = trimmed.replace(/\//g, '-').replace(' ', 'T') + '+09:00';
     date = new Date(normalized);
     return isNaN(date.getTime()) ? null : date;
-}
-
-// HTMLエスケープ用（本文中の記号崩れ防止）
-function escapeHtml(str) {
-    return String(str)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
 }
 
 async function checkSpecialAdvisoriesOnLoad() {
@@ -609,7 +650,6 @@ async function checkSpecialAdvisoriesOnLoad() {
         const latestById = new Map();
 
         for (const cols of rows) {
-            // 列構成: [0]発表日時, [1]種別ID, [2]情報種別, [3]状態, [4]タイトル, [5]本文, [6]詳細XML
             if (cols.length < 6) continue;
 
             const timeStr = cols[0].trim();
@@ -631,12 +671,10 @@ async function checkSpecialAdvisoriesOnLoad() {
 
         const nowMs = Date.now();
 
-        // 各種別の最新情報が「発表中」かつ有効期間内であればポップアップを表示
         latestById.forEach(data => {
             if (data.status !== '発表中') return;
             if (data.timestamp > 0 && nowMs - data.timestamp > ADVISORY_VALID_MS) return;
 
-            const formattedContent = escapeHtml(data.content).replace(/\r?\n/g, '<br>');
             const formattedTime = data.dateObj
                 ? data.dateObj.toLocaleString('ja-JP', {
                     timeZone: 'Asia/Tokyo',
@@ -648,20 +686,29 @@ async function checkSpecialAdvisoriesOnLoad() {
                 })
                 : data.timeStr.substring(0, 16).replace('T', ' ');
 
-            const contentHtml = `
-                <strong style="color: #ff4757; font-size: 15px;">⚠️ 地震に関する重大な情報が発表されています</strong><br>
-                <span style="font-size: 14px; font-weight: bold; margin-top: 5px; display: block;">${escapeHtml(data.title)}</span>
-                
-                <div style="font-size: 12px; color: #f1f2f6; margin-top: 6px; padding: 8px; background: rgba(0,0,0,0.3); border-radius: 4px; line-height: 1.5; max-height: 150px; overflow-y: auto; border: 1px solid rgba(255, 71, 87, 0.3);">
-                    ${formattedContent}
-                </div>
-                
-                <span style="font-size: 11px; color: #ced6e0; display: block; margin-top: 8px;">
-                    発表: 気象庁 (${formattedTime})
-                </span>
-            `;
+            const fragment = document.createDocumentFragment();
 
-            showRealtimePopup('地震に関する臨時情報', contentHtml, 'nankai-alert', 0);
+            const warnEl = document.createElement('strong');
+            warnEl.style.cssText = 'color: #ff4757; font-size: 15px;';
+            warnEl.textContent = '⚠️ 地震に関する重大な情報が発表されています';
+            fragment.append(warnEl, document.createElement('br'));
+
+            const titleEl = document.createElement('span');
+            titleEl.style.cssText = 'font-size: 14px; font-weight: bold; margin-top: 5px; display: block;';
+            titleEl.textContent = data.title;
+            fragment.append(titleEl);
+
+            const bodyEl = document.createElement('div');
+            bodyEl.style.cssText = 'font-size: 12px; color: #f1f2f6; margin-top: 6px; padding: 8px; background: rgba(0,0,0,0.3); border-radius: 4px; line-height: 1.5; max-height: 150px; overflow-y: auto; border: 1px solid rgba(255, 71, 87, 0.3); white-space: pre-wrap;';
+            bodyEl.textContent = data.content;
+            fragment.append(bodyEl);
+
+            const metaEl = document.createElement('span');
+            metaEl.style.cssText = 'font-size: 11px; color: #ced6e0; display: block; margin-top: 8px;';
+            metaEl.textContent = `発表: 気象庁 (${formattedTime})`;
+            fragment.append(metaEl);
+
+            showRealtimePopup('地震に関する臨時情報', fragment, 'nankai-alert', 0);
         });
     } catch (error) {
         console.warn("臨時情報の確認に失敗しました", error);
