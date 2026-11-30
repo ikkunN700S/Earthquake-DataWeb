@@ -88,37 +88,58 @@ function updateWebSocketStatus(state) {
     }
 }
 
+// P2PQuakeの時刻文字列（YYYY/MM/DD HH:mm:ss(.SSS)）をミリ秒に変換
+function parseP2pTimeMs(timeStr) {
+    if (!timeStr) return NaN;
+    const jstIso = String(timeStr).trim().replace(/\//g, '-').replace(' ', 'T') + '+09:00';
+    return new Date(jstIso).getTime();
+}
+
 function processIncomingData(data, source = 'Unknown') {
     // 1. 地震(551)・津波(552)・緊急地震速報(556)以外は即座に無視する（555などを弾く）
     if (data.code !== 551 && data.code !== 552 && data.code !== 556) return;
 
-    // 2. WebSocket(idなし)とREST API(idあり)の両方で一致する一意のキーを生成
+    // 2. WebSocket(idなし)とREST API(idあり)で一致し、かつ続報・更新報は別キーになるIDを生成
     let eventKey = '';
     if (data.code === 551 && data.earthquake) {
-        const eqTime = data.earthquake.time || data.time || '';
+        const issueTime = data.issue?.time || '';
+        const issueType = data.issue?.type || '';
+        const eqTime = data.earthquake.time || '';
         const hypoName = data.earthquake.hypocenter?.name || '';
         const maxScale = data.earthquake.maxScale ?? '';
-        eventKey = `551_${eqTime}_${hypoName}_${maxScale}`;
-    } else {
-        eventKey = `${data.code}_${data.time || Date.now()}`;
+        const mag = data.earthquake.hypocenter?.magnitude ?? '';
+        const domTsunami = data.earthquake.domesticTsunami || '';
+        const forTsunami = data.earthquake.foreignTsunami || '';
+        eventKey = `551_${issueTime}_${issueType}_${eqTime}_${hypoName}_${maxScale}_${mag}_${domTsunami}_${forTsunami}`;
+    } else if (data.code === 552) {
+        const issueTime = data.issue?.time || data.time || '';
+        const cancelled = data.cancelled ? '1' : '0';
+        const areaSig = Array.isArray(data.areas)
+            ? data.areas.map(a => `${a.grade}:${a.name}:${a.immediate ? 1 : 0}`).join('|')
+            : '';
+        eventKey = `552_${issueTime}_${cancelled}_${areaSig}`;
+    } else if (data.code === 556) {
+        const issueTime = data.issue?.time || data.time || '';
+        const serial = data.issue?.serial || '';
+        const cancelled = data.cancelled ? '1' : '0';
+        eventKey = `556_${issueTime}_${serial}_${cancelled}`;
     }
 
     // 3. すでにポップアップ済みのイベントならスキップ
     if (processedEventIds.has(eventKey)) return;
 
-    // 4. 15分以上前の古いデータはポップアップしない
-    if (data.time) {
-        const jstIso = data.time.replace(/\//g, '-').replace(' ', 'T') + '+09:00';
-        const dataTimeMs = new Date(jstIso).getTime();
-        const nowMs = Date.now();
-
-        if (nowMs - dataTimeMs > 900000) { 
+    // 4. REST API経由の過去履歴のみ、発表時刻(issue.time)または配信時刻(data.time)が15分以上前なら弾く
+    //    ※WebSocketで今リアルタイムに受信した更新情報や遠地地震は弾かない
+    if (source !== 'WebSocket') {
+        const refTimeStr = data.issue?.time || data.time;
+        const dataTimeMs = parseP2pTimeMs(refTimeStr);
+        if (!isNaN(dataTimeMs) && Date.now() - dataTimeMs > 900000) {
             processedEventIds.add(eventKey);
             return;
         }
     }
 
-    // 5. 「15分以内の新しい情報」の処理を確定し、ここで初めてログを出力
+    // 5. 処理確定ログを出力
     const icon = source === 'WebSocket' ? '⚡' : '🔄';
     console.log(`${icon} [${source}受信] code:${data.code} (${eventKey})`);
 
@@ -130,23 +151,27 @@ function processIncomingData(data, source = 'Unknown') {
 
     // 6. 種別ごとのポップアップ表示処理
     if (data.code === 551 && data.earthquake) {
-        handleEarthquakeEvent(data.earthquake);
+        // 第2引数で data.issue も渡し、遠地地震判定や発表時刻表示に対応
+        handleEarthquakeEvent(data.earthquake, data.issue);
 
-        // サイドバー用のリスト(p2pApiDataList)には、重複していない場合のみ追加する
+        // サイドバー用のリスト(p2pApiDataList)の更新（同一地震の続報なら最新データで上書き）
         if (typeof p2pApiDataList !== 'undefined') {
-            const isDuplicate = p2pApiDataList.some(item =>
+            const existingIdx = p2pApiDataList.findIndex(item =>
                 (data.id && item.id === data.id) ||
                 (item.earthquake?.time === data.earthquake.time &&
-                 item.earthquake?.hypocenter?.name === data.earthquake.hypocenter?.name &&
-                 item.earthquake?.maxScale === data.earthquake.maxScale)
+                 item.earthquake?.hypocenter?.name === data.earthquake.hypocenter?.name)
             );
-            if (!isDuplicate) {
+            if (existingIdx !== -1) {
+                p2pApiDataList[existingIdx] = data;
+            } else {
                 p2pApiDataList.unshift(data);
                 if (p2pApiDataList.length > 100) p2pApiDataList.pop();
                 const oldestApi = p2pApiDataList[p2pApiDataList.length - 1];
                 if (oldestApi && oldestApi.earthquake && oldestApi.earthquake.time && typeof p2pOldestTimeMs !== 'undefined') {
-                    const jstOldest = oldestApi.earthquake.time.replace(/\//g, '-').replace(' ', 'T') + '+09:00';
-                    p2pOldestTimeMs = new Date(jstOldest).getTime() - 300000;
+                    const oldestMs = parseP2pTimeMs(oldestApi.earthquake.time);
+                    if (!isNaN(oldestMs)) {
+                        p2pOldestTimeMs = oldestMs - 300000;
+                    }
                 }
             }
         }
@@ -401,15 +426,17 @@ async function connectRealtimeAPI() {
     };
 }
 
-function handleEarthquakeEvent(eq) {
+function handleEarthquakeEvent(eq, issue = null) {
     if (!eq) return;
 
+    const isForeign = issue?.type === 'Foreign';
     const time = eq.time ? eq.time.replace(/:\d{2}$/, '') : '不明';
+    const issueTime = issue?.time ? issue.time.replace(/:\d{2}$/, '') : '';
     const name = (eq.hypocenter && eq.hypocenter.name) ? eq.hypocenter.name : '震源調査中';
     const scaleNum = eq.maxScale;
 
     const scaleMap = { 70:'7', 60:'6強', 55:'6弱', 50:'5強', 45:'5弱', 40:'4', 30:'3', 20:'2', 10:'1' };
-    const scaleStr = scaleMap[scaleNum] || (scaleNum === -1 ? '調査中' : '不明');
+    const scaleStr = scaleMap[scaleNum] || (scaleNum === -1 ? (isForeign ? '国内震度なし' : '調査中') : '不明');
 
     let magnitude = "不明";
     if (eq.hypocenter && typeof eq.hypocenter.magnitude === 'number' && eq.hypocenter.magnitude !== -1) {
@@ -425,56 +452,96 @@ function handleEarthquakeEvent(eq) {
         } else if (eq.hypocenter.depth > 0) {
             depthStr = `約${eq.hypocenter.depth}km`;
         } else if (eq.hypocenter.depth === -1) {
-            depthStr = "調査中";
+            depthStr = isForeign ? "不明" : "調査中";
         }
     }
 
     let typeClass = '';
-    if (scaleNum >= 45) typeClass = 'intensity-high';
-    else if (scaleNum >= 30) typeClass = 'intensity-mid';
+    if (scaleNum >= 45 || eq.domesticTsunami === 'Warning') {
+        typeClass = 'intensity-high';
+    } else if (scaleNum >= 30 || eq.domesticTsunami === 'Watch' || eq.domesticTsunami === 'NonEffective') {
+        typeClass = 'intensity-mid';
+    }
 
     const fragment = document.createDocumentFragment();
 
     const nameEl = document.createElement('strong');
     nameEl.textContent = name;
-    fragment.append(nameEl, ' を震源とする地震がありました。', document.createElement('br'));
+    fragment.append(
+        nameEl,
+        isForeign ? ' を震源とする遠地地震がありました。' : ' を震源とする地震がありました。',
+        document.createElement('br')
+    );
 
-    const scaleEl = document.createElement('strong');
-    scaleEl.style.fontSize = '18px';
-    scaleEl.textContent = scaleStr;
-    fragment.append('最大震度: ', scaleEl, ` (規模: ${magnitude}， 深さ: ${depthStr})`, document.createElement('br'));
+    if (isForeign && scaleNum === -1) {
+        const magEl = document.createElement('strong');
+        magEl.style.fontSize = '18px';
+        magEl.textContent = magnitude;
+        fragment.append('規模: ', magEl, ` (深さ: ${depthStr})`, document.createElement('br'));
+    } else {
+        const scaleEl = document.createElement('strong');
+        scaleEl.style.fontSize = '18px';
+        scaleEl.textContent = scaleStr;
+        fragment.append('最大震度: ', scaleEl, ` (規模: ${magnitude}， 深さ: ${depthStr})`, document.createElement('br'));
+    }
 
-    const tsunamiConfig = {
+    // 日本国内への津波情報（P2PQuake v2 API正式値に対応）
+    const domesticTsunamiConfig = {
         Warning:        { text: '⚠️ 津波警報等発表中', className: 'tsunami-warning-text' },
+        Watch:          { text: '⚠️ 津波注意報発表中', color: '#ffa502', bold: true },
         Checking:       { text: '⚠️ 津波の有無を調査中', color: '#ffa502' },
-        NonDestructive: { text: '若干の海面変動あり（被害なし）', color: '#2ed573' },
-        None:           { text: '津波の心配なし', color: '#a4b0be' },
+        NonEffective:   { text: '🌊 津波予報（若干の海面変動あり・被害の心配なし）', color: '#2ed573', bold: true },
+        NonDestructive: { text: '🌊 津波予報（若干の海面変動あり・被害の心配なし）', color: '#2ed573', bold: true },
+        None:           { text: isForeign ? '日本への津波の心配なし' : '津波の心配なし', color: '#a4b0be' },
         Unknown:        { text: '津波の影響は不明', color: '#a4b0be' }
     }[eq.domesticTsunami];
 
-    if (tsunamiConfig) {
+    if (domesticTsunamiConfig) {
         const tsunamiEl = document.createElement('div');
-        if (tsunamiConfig.className) {
-            tsunamiEl.className = tsunamiConfig.className;
+        if (domesticTsunamiConfig.className) {
+            tsunamiEl.className = domesticTsunamiConfig.className;
         } else {
-            tsunamiEl.style.color = tsunamiConfig.color;
+            tsunamiEl.style.color = domesticTsunamiConfig.color;
             tsunamiEl.style.marginTop = '5px';
+            if (domesticTsunamiConfig.bold) tsunamiEl.style.fontWeight = 'bold';
         }
-        tsunamiEl.textContent = tsunamiConfig.text;
+        tsunamiEl.textContent = domesticTsunamiConfig.text;
         fragment.append(tsunamiEl);
+    }
+
+    // 海外での津波の可能性（遠地地震向け）
+    const foreignTsunamiConfig = {
+        WarningPacificWide: { text: '🌍 海外津波: 太平洋の広域で津波の可能性', color: '#ff6b81' },
+        WarningPacific:     { text: '🌍 海外津波: 太平洋で津波の可能性', color: '#ff6b81' },
+        WarningIndianWide:  { text: '🌍 海外津波: インド洋の広域で津波の可能性', color: '#ff6b81' },
+        WarningIndian:      { text: '🌍 海外津波: インド洋で津波の可能性', color: '#ff6b81' },
+        WarningNearby:      { text: '🌍 海外津波: 震源近傍で津波の可能性', color: '#ffa502' },
+        Potential:          { text: '🌍 海外津波: 津波発生の可能性あり', color: '#ffa502' },
+        NonEffectiveNearby: { text: '🌍 海外津波: 震源近傍で小さな津波の可能性（被害なし）', color: '#2ed573' },
+        Checking:           { text: '🌍 海外津波: 調査中', color: '#ffa502' }
+    }[eq.foreignTsunami];
+
+    if (foreignTsunamiConfig) {
+        const foreignEl = document.createElement('div');
+        foreignEl.style.cssText = `color: ${foreignTsunamiConfig.color}; margin-top: 3px; font-size: 12px;`;
+        foreignEl.textContent = foreignTsunamiConfig.text;
+        fragment.append(foreignEl);
     }
 
     const timeEl = document.createElement('span');
     timeEl.style.cssText = 'font-size: 11px; color: #a4b0be; margin-top: 4px; display: block;';
-    timeEl.textContent = `発生時刻: ${time}`;
+    timeEl.textContent = issueTime
+        ? `発生時刻: ${time} / 発表: ${issueTime}`
+        : `発生時刻: ${time}`;
     fragment.append(timeEl);
 
     let displayTime = 60000;
-    if (scaleNum >= 45 || eq.domesticTsunami === 'Warning') {
+    if (scaleNum >= 45 || eq.domesticTsunami === 'Warning' || eq.domesticTsunami === 'Watch') {
         displayTime = 0;
     }
 
-    showRealtimePopup('地震情報 (速報)', fragment, typeClass, displayTime);
+    const popupTitle = isForeign ? '🌏 遠地地震に関する情報' : '地震情報 (速報)';
+    showRealtimePopup(popupTitle, fragment, typeClass, displayTime);
 }
 
 function handleEEWEvent(eew) {
@@ -505,11 +572,13 @@ function handleTsunamiEvent(data) {
         return;
     }
 
+    // P2PQuake v2 APIでは Watch が「津波注意報」
     const gradeMap = {
         'MajorWarning': { label: '大津波警報', color: '#da0eb5', bg: 'rgba(255, 71, 87, 0.2)' },
-        'Warning':      { label: '津波警報', color: '#ff556f', bg: 'rgba(255, 107, 129, 0.2)' },
+        'Warning':      { label: '津波警報',   color: '#ff556f', bg: 'rgba(255, 107, 129, 0.2)' },
+        'Watch':        { label: '津波注意報', color: '#ffa502', bg: 'rgba(255, 165, 2, 0.2)' },
         'Advisory':     { label: '津波注意報', color: '#ffa502', bg: 'rgba(255, 165, 2, 0.2)' },
-        'Watch':        { label: '津波予報', color: '#2ed573', bg: 'rgba(46, 213, 115, 0.2)' }
+        'Unknown':      { label: '津波情報',   color: '#2ed573', bg: 'rgba(46, 213, 115, 0.2)' }
     };
 
     const fragment = document.createDocumentFragment();
@@ -545,7 +614,8 @@ function handleTsunamiEvent(data) {
     const issueEl = document.createElement('span');
     issueEl.style.cssText = 'font-size: 11px; color: #ced6e0; display: block; margin-top: 8px;';
     const sourceText = data.issue?.source || '気象庁';
-    const timeText = data.time ? data.time.replace(/:\d{2}$/, '') : '不明';
+    const rawTime = data.issue?.time || data.time;
+    const timeText = rawTime ? rawTime.replace(/:\d{2}$/, '') : '不明';
     issueEl.textContent = `発表: ${sourceText} (${timeText})`;
     fragment.append(issueEl);
 
