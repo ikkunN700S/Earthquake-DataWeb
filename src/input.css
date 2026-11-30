@@ -13,24 +13,6 @@
 }
 
 @layer utilities {
-    /* カスタムスクロールバー */
-    .realtime-notification-container::-webkit-scrollbar {
-        display: none;
-    }
-    .realtime-popup::-webkit-scrollbar, 
-    #info-panel::-webkit-scrollbar {
-        width: 6px;
-    }
-    .realtime-popup::-webkit-scrollbar-track, 
-    #info-panel::-webkit-scrollbar-track {
-        background: transparent;
-    }
-    .realtime-popup::-webkit-scrollbar-thumb, 
-    #info-panel::-webkit-scrollbar-thumb {
-        background: rgba(148, 163, 184, 0.3);
-        border-radius: 4px;
-    }
-
     /* ローディングテキスト用ユーティリティ */
     .loading-text {
         animation: blink 1s infinite alternate;
@@ -61,12 +43,59 @@
     scrollbar-width: none;
 }
 
+.realtime-notification-container::-webkit-scrollbar {
+    display: none;
+}
+
 /* リアルタイムポップアップ本体（カード型デザイン） */
 .realtime-popup {
     @apply bg-[#2f3542]/95 text-white p-4 rounded-lg border-l-[6px] border-[#2ed573] pointer-events-auto relative backdrop-blur-sm h-auto mb-3 shadow-lg;
-    max-height: 50vh;
+    max-height: 60vh;
     overflow-y: auto;
     animation: slideDown 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+}
+
+/* カスタムスクロールバー */
+.realtime-popup::-webkit-scrollbar,
+.realtime-popup *::-webkit-scrollbar,
+#info-panel::-webkit-scrollbar {
+    width: 6px;
+}
+
+.realtime-popup::-webkit-scrollbar-track,
+.realtime-popup *::-webkit-scrollbar-track,
+#info-panel::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+.realtime-popup::-webkit-scrollbar-thumb,
+.realtime-popup *::-webkit-scrollbar-thumb,
+#info-panel::-webkit-scrollbar-thumb {
+    background: rgba(148, 163, 184, 0.35);
+    border-radius: 4px;
+}
+
+.realtime-popup::-webkit-scrollbar-thumb:hover,
+.realtime-popup *::-webkit-scrollbar-thumb:hover,
+#info-panel::-webkit-scrollbar-thumb:hover {
+    background: rgba(148, 163, 184, 0.6);
+}
+
+/* Firefox など ::-webkit-scrollbar 非対応ブラウザ向けフォールバック */
+@supports not selector(::-webkit-scrollbar) {
+    .realtime-popup,
+    .realtime-popup *,
+    #info-panel {
+        scrollbar-width: thin;
+        scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
+    }
+}
+
+@layer utilities {
+    /* ローディングテキスト用ユーティリティ */
+    .loading-text {
+        animation: blink 1s infinite alternate;
+    }
 }
 
 /* 震度・状況に応じた枠線と背景色の変化 */
@@ -75,7 +104,6 @@
 .realtime-popup.eew-alert      { @apply border-l-[#ff3838] bg-[#c23616]/95; }
 .realtime-popup.tsunami-alert  { @apply border-l-[#0abde3] bg-[#0a3d62]/95; }
 .realtime-popup.nankai-alert { @apply border-l-[#ff4757] bg-[#3e0000]/95; }
-
 
 /* ポップアップ内のテキスト装飾 */
 .realtime-popup-title {
