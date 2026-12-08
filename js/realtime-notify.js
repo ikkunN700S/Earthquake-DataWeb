@@ -511,14 +511,14 @@ function handleEarthquakeEvent(eq, issue = null) {
 
     // 海外での津波の可能性（遠地地震向け）
     const foreignTsunamiConfig = {
-        WarningPacificWide: { text: '🌍 海外津波: 太平洋の広域で津波の可能性', color: '#ff6b81' },
-        WarningPacific:     { text: '🌍 海外津波: 太平洋で津波の可能性', color: '#ff6b81' },
-        WarningIndianWide:  { text: '🌍 海外津波: インド洋の広域で津波の可能性', color: '#ff6b81' },
-        WarningIndian:      { text: '🌍 海外津波: インド洋で津波の可能性', color: '#ff6b81' },
-        WarningNearby:      { text: '🌍 海外津波: 震源近傍で津波の可能性', color: '#ffa502' },
-        Potential:          { text: '🌍 海外津波: 津波発生の可能性あり', color: '#ffa502' },
-        NonEffectiveNearby: { text: '🌍 海外津波: 震源近傍で小さな津波の可能性（被害なし）', color: '#2ed573' },
-        Checking:           { text: '🌍 海外津波: 調査中', color: '#ffa502' }
+        WarningPacificWide: { text: '海外津波: 太平洋の広域で津波の可能性', color: '#ff6b81' },
+        WarningPacific:     { text: '海外津波: 太平洋で津波の可能性', color: '#ff6b81' },
+        WarningIndianWide:  { text: '海外津波: インド洋の広域で津波の可能性', color: '#ff6b81' },
+        WarningIndian:      { text: '海外津波: インド洋で津波の可能性', color: '#ff6b81' },
+        WarningNearby:      { text: '海外津波: 震源近傍で津波の可能性', color: '#ffa502' },
+        Potential:          { text: '海外津波: 津波発生の可能性あり', color: '#ffa502' },
+        NonEffectiveNearby: { text: '海外津波: 震源近傍で小さな津波の可能性（被害なし）', color: '#2ed573' },
+        Checking:           { text: '海外津波: 調査中', color: '#ffa502' }
     }[eq.foreignTsunami];
 
     if (foreignTsunamiConfig) {
@@ -540,7 +540,7 @@ function handleEarthquakeEvent(eq, issue = null) {
         displayTime = 0;
     }
 
-    const popupTitle = isForeign ? '🌏 遠地地震に関する情報' : '地震情報 (速報)';
+    const popupTitle = isForeign ? '遠地地震に関する情報' : '地震情報 (速報)';
     showRealtimePopup(popupTitle, fragment, typeClass, displayTime);
 }
 
@@ -778,7 +778,7 @@ async function checkSpecialAdvisoriesOnLoad() {
                 ? 'color: #2ed573; font-size: 14px;'
                 : 'color: #ff4757; font-size: 15px;';
             warnEl.textContent = isKaisetsu
-                ? '📋 南海トラフ地震に関する定例・解説情報が発表されました'
+                ? '南海トラフ地震に関する定例・解説情報が発表されました'
                 : '⚠️ 地震に関する重大な情報が発表されています';
             fragment.append(warnEl, document.createElement('br'));
 
@@ -820,8 +820,8 @@ async function checkSpecialAdvisoriesOnLoad() {
             fragment.append(footerEl);
 
             const popupTitle = isKaisetsu
-                ? 'ℹ️ 南海トラフ地震関連解説情報'
-                : '🚨 地震に関する臨時情報';
+                ? '南海トラフ地震関連解説情報'
+                : '地震に関する臨時情報';
             const typeClass = isKaisetsu ? '' : 'nankai-alert';
 
             showRealtimePopup(popupTitle, fragment, typeClass, 0);
