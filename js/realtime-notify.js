@@ -705,6 +705,11 @@ function parseAdvisoryDate(timeStr) {
     return isNaN(date.getTime()) ? null : date;
 }
 
+// 定例などの「南海トラフ地震関連解説情報」を表示する期間（48時間）
+const ADVISORY_KAISETSU_VALID_MS = 48 * 60 * 60 * 1000;
+// 気象庁 南海トラフ地震情報 公式ページ
+const JMA_NANKAI_PAGE_URL = 'https://www.jma.go.jp/bosai/nteq/';
+
 async function checkSpecialAdvisoriesOnLoad() {
     if (!ADVISORY_CSV_URL || ADVISORY_CSV_URL.includes('ここに公開した')) return;
 
@@ -717,19 +722,22 @@ async function checkSpecialAdvisoriesOnLoad() {
         const rows = parseAdvisoryCsv(csvText);
         if (rows.length === 0) return;
 
-        // 種別ID（nankai / hokkaido）ごとに「最も新しい1件」だけを抽出
+        // 種別ID（nankai / nankai_kaisetsu / hokkaido）ごとに最も新しい1件だけを抽出
         const latestById = new Map();
 
         for (const cols of rows) {
             if (cols.length < 6) continue;
 
             const timeStr = cols[0].trim();
-            const id = cols[1].trim();
+            const rawId = cols[1].trim();
             const status = cols[3].trim();
             const title = cols[4].trim();
             const content = cols[5].trim();
 
-            if (!id || !timeStr) continue;
+            if (!rawId || !timeStr) continue;
+
+            // 改修前に id='nankai' で保存された関連解説情報も自動で別枠扱いする
+            const id = title.includes('関連解説情報') ? 'nankai_kaisetsu' : rawId;
 
             const dateObj = parseAdvisoryDate(timeStr);
             const timestamp = dateObj ? dateObj.getTime() : 0;
@@ -744,7 +752,12 @@ async function checkSpecialAdvisoriesOnLoad() {
 
         latestById.forEach(data => {
             if (data.status !== '発表中') return;
-            if (data.timestamp > 0 && nowMs - data.timestamp > ADVISORY_VALID_MS) return;
+
+            const isKaisetsu = data.id === 'nankai_kaisetsu';
+            const validLimitMs = isKaisetsu ? ADVISORY_KAISETSU_VALID_MS : ADVISORY_VALID_MS;
+
+            // 有効期限を過ぎた情報は表示終了とする
+            if (data.timestamp > 0 && nowMs - data.timestamp > validLimitMs) return;
 
             const formattedTime = data.dateObj
                 ? data.dateObj.toLocaleString('ja-JP', {
@@ -759,9 +772,14 @@ async function checkSpecialAdvisoriesOnLoad() {
 
             const fragment = document.createDocumentFragment();
 
+            // 見出し（関連解説情報は緑系、臨時情報は赤系）
             const warnEl = document.createElement('strong');
-            warnEl.style.cssText = 'color: #ff4757; font-size: 15px;';
-            warnEl.textContent = '⚠️ 地震に関する重大な情報が発表されています';
+            warnEl.style.cssText = isKaisetsu
+                ? 'color: #2ed573; font-size: 14px;'
+                : 'color: #ff4757; font-size: 15px;';
+            warnEl.textContent = isKaisetsu
+                ? '📋 南海トラフ地震に関する定例・解説情報が発表されました'
+                : '⚠️ 地震に関する重大な情報が発表されています';
             fragment.append(warnEl, document.createElement('br'));
 
             const titleEl = document.createElement('span');
@@ -769,17 +787,44 @@ async function checkSpecialAdvisoriesOnLoad() {
             titleEl.textContent = data.title;
             fragment.append(titleEl);
 
+            const bodyBorderColor = isKaisetsu
+                ? 'rgba(46, 213, 115, 0.35)'
+                : 'rgba(255, 71, 87, 0.3)';
             const bodyEl = document.createElement('div');
-            bodyEl.style.cssText = 'font-size: 12px; color: #f1f2f6; margin-top: 6px; padding: 8px; background: rgba(0,0,0,0.3); border-radius: 4px; line-height: 1.5; max-height: 150px; overflow-y: auto; border: 1px solid rgba(255, 71, 87, 0.3); white-space: pre-wrap;';
+            bodyEl.style.cssText = `font-size: 12px; color: #f1f2f6; margin-top: 6px; padding: 8px; background: rgba(0,0,0,0.3); border-radius: 4px; line-height: 1.5; max-height: 150px; overflow-y: auto; border: 1px solid ${bodyBorderColor}; white-space: pre-wrap;`;
             bodyEl.textContent = data.content;
+            bodyEl.addEventListener('pointerdown', (e) => e.stopPropagation());
             fragment.append(bodyEl);
 
-            const metaEl = document.createElement('span');
-            metaEl.style.cssText = 'font-size: 11px; color: #ced6e0; display: block; margin-top: 8px;';
-            metaEl.textContent = `発表: 気象庁 (${formattedTime})`;
-            fragment.append(metaEl);
+            // 下部フッター行（左: 発表日時 / 右下: 気象庁ページリンク）
+            const footerEl = document.createElement('div');
+            footerEl.style.cssText = 'display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; font-size: 11px;';
 
-            showRealtimePopup('地震に関する臨時情報', fragment, 'nankai-alert', 0);
+            const metaEl = document.createElement('span');
+            metaEl.style.color = '#ced6e0';
+            metaEl.textContent = `発表: 気象庁 (${formattedTime})`;
+            footerEl.append(metaEl);
+
+            // 南海トラフ関連（定例解説・臨時情報）の場合は右下に気象庁公式リンクを配置
+            if (data.id === 'nankai_kaisetsu' || data.id === 'nankai') {
+                const linkEl = document.createElement('a');
+                linkEl.href = JMA_NANKAI_PAGE_URL;
+                linkEl.target = '_blank';
+                linkEl.rel = 'noopener noreferrer';
+                linkEl.style.cssText = `color: ${isKaisetsu ? '#2ed573' : '#70a1ff'}; text-decoration: underline; font-weight: bold; white-space: nowrap; cursor: pointer;`;
+                linkEl.textContent = '気象庁ページで詳細を見る ↗';
+                linkEl.addEventListener('pointerdown', (e) => e.stopPropagation());
+                footerEl.append(linkEl);
+            }
+
+            fragment.append(footerEl);
+
+            const popupTitle = isKaisetsu
+                ? 'ℹ️ 南海トラフ地震関連解説情報'
+                : '🚨 地震に関する臨時情報';
+            const typeClass = isKaisetsu ? '' : 'nankai-alert';
+
+            showRealtimePopup(popupTitle, fragment, typeClass, 0);
         });
     } catch (error) {
         console.warn("臨時情報の確認に失敗しました", error);
