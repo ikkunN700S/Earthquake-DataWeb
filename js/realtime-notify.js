@@ -182,7 +182,7 @@ function processIncomingData(data, source = 'Unknown') {
     }
 }
 
-function showRealtimePopup(title, contentNode, typeClass = '', duration = 60000) {
+function showRealtimePopup(title, contentNode, typeClass = '', duration = 60000, popupTag = '') {
     const container = document.getElementById('realtime-notification-container');
     if (!container) return;
 
@@ -193,6 +193,7 @@ function showRealtimePopup(title, contentNode, typeClass = '', duration = 60000)
 
     const popup = document.createElement('div');
     popup.className = `realtime-popup ${typeClass}`;
+    if (popupTag) popup.dataset.popupTag = popupTag;
     popup.style.position = 'relative';
     popup.style.zIndex = '20000';
     popup.style.userSelect = 'none';
@@ -245,34 +246,65 @@ function showRealtimePopup(title, contentNode, typeClass = '', duration = 60000)
     });
 
     let startX = 0;
+    let startY = 0;
     let currentX = 0;
-    let isDragging = false;
+    let isPointerDown = false;
+    let swipeDirection = null; // null: 未確定, 'horizontal': 横スワイプ, 'vertical': 縦スクロール
 
     popup.addEventListener('pointerdown', (e) => {
         if (e.target === closeBtn) return;
         startX = e.clientX;
+        startY = e.clientY;
         currentX = startX;
-        isDragging = true;
-        
-        popup.style.transition = 'none'; 
-        
-        popup.setPointerCapture(e.pointerId); 
+        isPointerDown = true;
+        swipeDirection = null;
     });
 
     popup.addEventListener('pointermove', (e) => {
-        if (!isDragging) return;
-        currentX = e.clientX;
-        const deltaX = currentX - startX;
+        if (!isPointerDown || swipeDirection === 'vertical') return;
 
+        const deltaX = e.clientX - startX;
+        const deltaY = e.clientY - startY;
+
+        // 最初の10pxの移動で「縦スクロール」か「横スワイプ」かを確定させる
+        if (!swipeDirection) {
+            if (Math.abs(deltaX) < 10 && Math.abs(deltaY) < 10) return;
+
+            if (Math.abs(deltaY) >= Math.abs(deltaX)) {
+                // 縦方向の動きが大きい → ブラウザのネイティブスクロールに任せる
+                swipeDirection = 'vertical';
+                return;
+            }
+
+            // 横方向の動きが大きい → 横スワイプ開始（ここで初めてCaptureする）
+            swipeDirection = 'horizontal';
+            popup.style.transition = 'none';
+            if (!popup.hasPointerCapture(e.pointerId)) {
+                popup.setPointerCapture(e.pointerId);
+            }
+        }
+
+        currentX = e.clientX;
         if (deltaX < 0) {
             popup.style.transform = `translateX(${deltaX}px)`;
-            popup.style.opacity = 1 - (Math.abs(deltaX) / 150); 
+            popup.style.opacity = String(Math.max(0, 1 - (Math.abs(deltaX) / 150)));
         }
     });
 
     const endDrag = (e) => {
-        if (!isDragging) return;
-        isDragging = false;
+        if (!isPointerDown) return;
+        isPointerDown = false;
+
+        const wasHorizontal = swipeDirection === 'horizontal';
+        swipeDirection = null;
+
+        if (popup.hasPointerCapture(e.pointerId)) {
+            popup.releasePointerCapture(e.pointerId);
+        }
+
+        // 縦スクロールだった場合は何もしない
+        if (!wasHorizontal) return;
+
         let deltaX = currentX - startX;
 
         if (deltaX < -50) {
@@ -281,25 +313,24 @@ function showRealtimePopup(title, contentNode, typeClass = '', duration = 60000)
             if (deltaX > 0) deltaX = 0;
 
             const snapBack = popup.animate([
-                { transform: `translateX(${deltaX}px)`, opacity: popup.style.opacity || 1 },
-                { transform: 'translateX(0px)', opacity: 1 }
+                { transform: `translateX(${deltaX}px)`, opacity: popup.style.opacity || '1' },
+                { transform: 'translateX(0px)', opacity: '1' }
             ], {
                 duration: 200,
-                easing: 'ease-out',
-                fill: 'forwards'
+                easing: 'ease-out'
             });
-            
+
             snapBack.onfinish = () => {
                 popup.style.transform = 'translateX(0px)';
                 popup.style.opacity = '1';
-                popup.style.transition = ''; 
+                popup.style.transition = '';
             };
         }
-        popup.releasePointerCapture(e.pointerId);
     };
 
     popup.addEventListener('pointerup', endDrag);
     popup.addEventListener('pointercancel', endDrag);
+
 
     container.prepend(popup);
 
@@ -720,6 +751,10 @@ async function checkSpecialAdvisoriesOnLoad() {
 
         const csvText = await res.text();
         const rows = parseAdvisoryCsv(csvText);
+        // 再取得時に既存の臨時情報ポップアップをクリア
+        document.querySelectorAll('#realtime-notification-container .realtime-popup[data-popup-tag="csv-advisory"]')
+            .forEach(el => el.remove());
+
         if (rows.length === 0) return;
 
         // 種別ID（nankai / nankai_kaisetsu / hokkaido）ごとに最も新しい1件だけを抽出
@@ -824,7 +859,7 @@ async function checkSpecialAdvisoriesOnLoad() {
                 : '地震に関する臨時情報';
             const typeClass = isKaisetsu ? '' : 'nankai-alert';
 
-            showRealtimePopup(popupTitle, fragment, typeClass, 0);
+            showRealtimePopup(popupTitle, fragment, typeClass, 0, 'csv-advisory');
         });
     } catch (error) {
         console.warn("臨時情報の確認に失敗しました", error);
@@ -875,6 +910,10 @@ async function checkTsunamiCsvOnLoad() {
 
         const csvText = await res.text();
         const rows = parseAdvisoryCsv(csvText);
+        // 再取得に既存の津波ポップアップをクリア
+        document.querySelectorAll('#realtime-notification-container .realtime-popup[data-popup-tag="csv-tsunami"]')
+            .forEach(el => el.remove());
+
         if (rows.length === 0) return;
 
         // EventID（B列）ごとに最も発表日時（A列）が新しい1件だけを抽出
@@ -1101,5 +1140,21 @@ function renderTsunamiCsvPopup(data) {
         : `🌊 ${data.overallStatus}`;
     const typeClass = isForecastOnly ? 'intensity-mid' : 'tsunami-alert';
 
-    showRealtimePopup(popupTitle, fragment, typeClass, 0);
+    showRealtimePopup(popupTitle, fragment, typeClass, 0, 'csv-tsunami');
+}
+
+let isRefreshingCsvNotifications = false;
+
+async function refreshCsvNotifications() {
+    if (isRefreshingCsvNotifications) return;
+    isRefreshingCsvNotifications = true;
+    try {
+        await Promise.all([
+            checkSpecialAdvisoriesOnLoad(),
+            checkTsunamiCsvOnLoad()
+        ]);
+        console.log('臨時情報・津波情報CSVを再取得しました');
+    } finally {
+        isRefreshingCsvNotifications = false;
+    }
 }
