@@ -335,6 +335,9 @@ document.getElementById('btn-reset').addEventListener('click', () => {
 
 // データ手動更新（最新のCSVのみ再取得）機能
 document.getElementById('btn-update').addEventListener('click', async (e) => {
+    if (typeof refreshCsvNotifications === 'function') {
+        refreshCsvNotifications();
+    }
     const btn = e.target;
     const originalText = btn.textContent;
     
@@ -528,6 +531,14 @@ function selectMarker(index, data, fromPanel = false) {
 
 // パネルのカードクリック時に呼ばれる関数
 function handleCardClick(index) {
+    const box = document.getElementById(`intensity-box-${index}`);
+    const isThisPanelOpen = box && !box.classList.contains('hidden');
+
+    // すでに選択中の地震、またはこのカードの震度詳細が開いている場合は閉じずに終了
+    if ((markerMap[index] && currentSelectedMarker === markerMap[index]) || isThisPanelOpen) {
+        return;
+    }
+    
     closeAllIntensityPanels();
 
     const data = currentDataList[index];

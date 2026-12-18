@@ -37,10 +37,17 @@
 
 /* リアルタイムポップアップ用コンテナ（画面上部中央に固定） */
 .realtime-notification-container {
-    @apply fixed top-5 left-1/2 -translate-x-1/2 z-[9999] block pointer-events-none w-[90%] max-w-[400px];
+    @apply fixed top-5 left-1/2 -translate-x-1/2 z-[9999] block pointer-events-auto w-[90%] max-w-[400px];
     max-height: calc(100vh - 40px);
     overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
+}
+
+.realtime-notification-container:empty {
+    pointer-events: none;
 }
 
 .realtime-notification-container::-webkit-scrollbar {
