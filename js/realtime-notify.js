@@ -906,7 +906,7 @@ async function checkSpecialAdvisoriesOnLoad() {
                 ? 'rgba(46, 213, 115, 0.35)'
                 : 'rgba(255, 71, 87, 0.3)';
             const bodyEl = document.createElement('div');
-            bodyEl.style.cssText = `font-size: 12px; color: #f1f2f6; margin-top: 6px; padding: 8px; background: rgba(0,0,0,0.3); border-radius: 4px; line-height: 1.5; max-height: 150px; overflow-y: auto; border: 1px solid ${bodyBorderColor}; white-space: pre-wrap;`;
+            bodyEl.style.cssText = `font-size: 12px; color: #f1f2f6; margin-top: 6px; padding: 8px; background: rgba(0,0,0,0.3); border-radius: 4px; line-height: 1.5; max-height: min(260px, 40dvh); overflow-y: auto; border: 1px solid ${bodyBorderColor}; white-space: pre-wrap;`;
             bodyEl.textContent = data.content;
             bodyEl.addEventListener('pointerdown', (e) => e.stopPropagation());
             fragment.append(bodyEl);
