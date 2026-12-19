@@ -684,68 +684,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     checkTsunamiCsvOnLoad();
     checkSpecialAdvisoriesOnLoad();
-
-    // テスト用
-    spawnScrollTestPopups();
 });
-
-// テスト関数
-function spawnScrollTestPopups() {
-    const pad = n => String(n).padStart(2, '0');
-    const now = new Date();
-    const nowStr = `${now.getFullYear()}/${pad(now.getMonth() + 1)}/${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
-
-    // 1. 地震ポップアップ 6件（自動消去されない震度5弱・6弱）
-    const sampleAreas = ['静岡県中部', '愛知県東部', '紀伊水道', '日向灘', '能登半島沖', '千葉県東方沖'];
-    sampleAreas.forEach((area, i) => {
-        handleEarthquakeEvent({
-            time: nowStr,
-            maxScale: i % 2 === 0 ? 45 : 55,
-            domesticTsunami: i === 0 ? 'Warning' : 'None',
-            hypocenter: { name: `[テスト${i + 1}] ${area}`, magnitude: 5.2 + i * 0.3, depth: 10 + i * 10 }
-        });
-    });
-
-    // 2. 緊急地震速報 1件
-    handleEEWEvent({
-        earthquake: { hypocenter: { name: '[テスト7] 東海道南方沖' } }
-    });
-
-    // 3. 地域リスト・解説付きの津波情報 1件
-    if (typeof renderTsunamiCsvPopup === 'function') {
-        const manyAreas = Array.from({ length: 15 }, (_, i) => ({
-            name: `テスト沿岸地域 ${i + 1}`,
-            grade: i < 2 ? 'MajorWarning' : i < 6 ? 'Warning' : 'Watch',
-            maxHeight: i < 2 ? '５ｍ' : i < 6 ? '３ｍ' : '１ｍ',
-            arrivalTime: now.toISOString(),
-            condition: i === 0 ? 'ただちに津波来襲と予測' : ''
-        }));
-        renderTsunamiCsvPopup({
-            reportTimeStr: now.toISOString(),
-            reportDateObj: now,
-            overallStatus: '大津波警報',
-            validDateObj: null,
-            headline: '[テスト8] 大津波警報・津波警報を発表しました。',
-            areasJson: JSON.stringify(manyAreas),
-            eqOriginTime: now.toISOString(),
-            eqAreaName: '南海トラフ付近',
-            eqMagnitude: '8.2',
-            eqDepth: '10',
-            comment: '直ちに高台へ避難してください。\n［予想される津波の高さの解説］\n予想される津波が高いほど、より甚大な被害が生じます。\n10m超：巨大な津波が襲い壊滅的な被害が生じる。'
-        });
-    }
-
-    // 4. ダミーポップアップ 2件（合計10件）
-    for (let i = 9; i <= 10; i++) {
-        showRealtimePopup(
-            `スクロール検証用ポップアップ #${i}`,
-            `スマホ実機での縦スクロールと左スワイプ消去を確認するためのダミー通知（${i}件目）です。`,
-            i === 10 ? 'nankai-alert' : 'intensity-mid',
-            0
-        );
-    }
-}
-// テスト関数ここまで
 
 // CSV URLを設定
 const ADVISORY_CSV_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vSn6ZKPAr4mlAX68W1UVmp8wchoAn2qz2yUhCuIop_oI015bBHQPRL9iqZvUB6fAfQbKwWQ5X0QVKYZ/pub?gid=2032210933&single=true&output=csv';
