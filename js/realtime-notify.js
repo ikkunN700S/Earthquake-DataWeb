@@ -182,14 +182,25 @@ function processIncomingData(data, source = 'Unknown') {
     }
 }
 
+// コンテナのスクロール設定とタッチ透過状態を同期する補助関数
+function syncNotificationContainerState(container) {
+    if (!container) return;
+    const hasPopup = container.children.length > 0;
+    container.style.pointerEvents = hasPopup ? 'auto' : 'none';
+}
+
 function showRealtimePopup(title, contentNode, typeClass = '', duration = 60000, popupTag = '') {
     const container = document.getElementById('realtime-notification-container');
     if (!container) return;
 
+    // 実機スマホで確実に縦スクロールできるようコンテナ側スタイルを保証
     container.style.zIndex = '20000';
-    if (window.getComputedStyle(container).position === 'static') {
-        container.style.position = 'relative';
-    }
+    container.style.overflowY = 'auto';
+    container.style.maxHeight = 'calc(100vh - 40px)';
+    container.style.maxHeight = 'calc(100dvh - 40px)'; // 対応端末ではアドレスバー考慮の高さで上書き
+    container.style.overscrollBehavior = 'contain';
+    container.style.touchAction = 'pan-y';
+    container.style.webkitOverflowScrolling = 'touch';
 
     const popup = document.createElement('div');
     popup.className = `realtime-popup ${typeClass}`;
@@ -198,6 +209,9 @@ function showRealtimePopup(title, contentNode, typeClass = '', duration = 60000,
     popup.style.zIndex = '20000';
     popup.style.userSelect = 'none';
     popup.style.touchAction = 'pan-y';
+    // カード自体が親コンテナの縦スクロールを奪わないよう2重スクロールを解除
+    popup.style.maxHeight = 'none';
+    popup.style.overflowY = 'visible';
 
     // 閉じるボタン
     const closeBtn = document.createElement('div');
@@ -205,7 +219,7 @@ function showRealtimePopup(title, contentNode, typeClass = '', duration = 60000,
     closeBtn.style.cssText = 'position: absolute; top: 10px; right: 15px; z-index: 20001; cursor: pointer; font-size: 16px;';
     closeBtn.textContent = '✖';
 
-    // タイトル（textContentで安全に挿入）
+    // タイトル
     const titleEl = document.createElement('div');
     titleEl.className = 'realtime-popup-title';
     titleEl.style.paddingRight = '20px';
@@ -236,7 +250,10 @@ function showRealtimePopup(title, contentNode, typeClass = '', duration = 60000,
         });
 
         animation.onfinish = () => {
-            if (popup.parentElement) popup.remove();
+            if (popup.parentElement) {
+                popup.remove();
+                syncNotificationContainerState(container);
+            }
         };
     };
 
@@ -266,21 +283,23 @@ function showRealtimePopup(title, contentNode, typeClass = '', duration = 60000,
         const deltaX = e.clientX - startX;
         const deltaY = e.clientY - startY;
 
-        // 最初の10pxの移動で「縦スクロール」か「横スワイプ」かを確定させる
         if (!swipeDirection) {
+            // 10px未満の微動は無視
             if (Math.abs(deltaX) < 10 && Math.abs(deltaY) < 10) return;
 
-            if (Math.abs(deltaY) >= Math.abs(deltaX)) {
-                // 縦方向の動きが大きい → ブラウザのネイティブスクロールに任せる
+            // 横方向が明確に大きい（18px以上かつ縦の1.5倍以上、かつ左方向）ときだけ横スワイプ開始
+            if (deltaX < -18 && Math.abs(deltaX) > Math.abs(deltaY) * 1.5) {
+                swipeDirection = 'horizontal';
+                popup.style.transition = 'none';
+                if (!popup.hasPointerCapture(e.pointerId)) {
+                    popup.setPointerCapture(e.pointerId);
+                }
+            } else if (Math.abs(deltaY) >= 10) {
+                // 縦方向の動きが出たら即座にブラウザのネイティブスクロールへ譲る
                 swipeDirection = 'vertical';
                 return;
-            }
-
-            // 横方向の動きが大きい → 横スワイプ開始（ここで初めてCaptureする）
-            swipeDirection = 'horizontal';
-            popup.style.transition = 'none';
-            if (!popup.hasPointerCapture(e.pointerId)) {
-                popup.setPointerCapture(e.pointerId);
+            } else {
+                return;
             }
         }
 
@@ -302,7 +321,6 @@ function showRealtimePopup(title, contentNode, typeClass = '', duration = 60000,
             popup.releasePointerCapture(e.pointerId);
         }
 
-        // 縦スクロールだった場合は何もしない
         if (!wasHorizontal) return;
 
         let deltaX = currentX - startX;
@@ -331,8 +349,8 @@ function showRealtimePopup(title, contentNode, typeClass = '', duration = 60000,
     popup.addEventListener('pointerup', endDrag);
     popup.addEventListener('pointercancel', endDrag);
 
-
     container.prepend(popup);
+    syncNotificationContainerState(container);
 
     if (duration > 0) {
         setTimeout(() => {
@@ -342,6 +360,7 @@ function showRealtimePopup(title, contentNode, typeClass = '', duration = 60000,
         }, duration);
     }
 }
+
 
 async function fallbackPolling() {
     try {
@@ -826,7 +845,7 @@ async function checkSpecialAdvisoriesOnLoad() {
                 ? 'rgba(46, 213, 115, 0.35)'
                 : 'rgba(255, 71, 87, 0.3)';
             const bodyEl = document.createElement('div');
-            bodyEl.style.cssText = `font-size: 12px; color: #f1f2f6; margin-top: 6px; padding: 8px; background: rgba(0,0,0,0.3); border-radius: 4px; line-height: 1.5; max-height: 150px; overflow-y: auto; border: 1px solid ${bodyBorderColor}; white-space: pre-wrap;`;
+            bodyEl.style.cssText = `font-size: 12px; color: #f1f2f6; margin-top: 6px; padding: 8px; background: rgba(0,0,0,0.3); border-radius: 4px; line-height: 1.5; max-height: min(260px, 40dvh); overflow-y: auto; border: 1px solid ${bodyBorderColor}; white-space: pre-wrap;`;
             bodyEl.textContent = data.content;
             bodyEl.addEventListener('pointerdown', (e) => e.stopPropagation());
             fragment.append(bodyEl);

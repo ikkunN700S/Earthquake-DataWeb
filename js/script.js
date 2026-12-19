@@ -370,36 +370,11 @@ document.getElementById('btn-update').addEventListener('click', async (e) => {
         .filter(eq => eq.time) // 時刻がない不正な空行だけを安全に除外
         .sort((a, b) => b.timeMs - a.timeMs);
 
-        // GASデータとAPI地震データが一致しているか判定し不一致ならばAPIデータ更新
         if (allEarthquakes.length > 0) {
-            // GAS側の「一番新しい地震」を1件だけ取り出す
             const latestGasEq = allEarthquakes[0];
-            
-            const scaleToRawMap = {
-                70: '7', 60: '6+', 55: '6-', 50: '5+', 45: '5-', 40: '4', 30: '3', 20: '2', 10: '1'
-            };
-
-            // 手元のP2Pリストの中に、この最新の地震データがあるかチェックする
-            const hasLatestData = p2pApiDataList.some(apiData => {
-                if (!apiData.earthquake || !apiData.earthquake.hypocenter) return false;
-                
-                const apiTime = new Date(apiData.earthquake.time).getTime();
-                const timeDiff = Math.abs(apiTime - latestGasEq.timeMs);
-                
-                // 震度マップ表示の時と同じ「時間ズレ2分以内 ＋ 場所一致 ＋ 震度一致」で判定
-                const isTimeMatch = timeDiff <= 120000;
-                const apiLocation = apiData.earthquake.hypocenter.name || "";
-                const isLocationMatch = apiLocation.includes(latestGasEq.location) || latestGasEq.location.includes(apiLocation);
-                const apiIntensity = scaleToRawMap[apiData.earthquake.maxScale] || "不明";
-                const isIntensityMatch = (apiIntensity === String(latestGasEq.rawIntensity));
-                
-                return isTimeMatch && isLocationMatch && isIntensityMatch;
-            });
-
-            // もし「見つからなかった」場合のみ、APIを叩き直して最新100件を上書きする
-            if (!hasLatestData) {
+            if (!findMatchedP2pQuake(latestGasEq)) {
                 console.log("🔄 最新の地震データがP2Pリストにありません。APIを再取得します。");
-                await prefetchApiData(); 
+                await prefetchApiData(true);
             }
         }
 
@@ -657,7 +632,7 @@ function showDetail(data) {
     }
 }
 
-// 観測点の震度を表示（事前取得済みのデータから検索）
+// 観測点の震度を表示（事前取得済みのデータのみから検索）
 function showIntensityData(event, index) {
     event.stopPropagation();
     const targetEq = currentDataList[index];
@@ -668,15 +643,15 @@ function showIntensityData(event, index) {
     }
 
     const box = document.getElementById(`intensity-box-${index}`);
-    const btn = event.target;
+    const btn = event.currentTarget || event.target;
 
     if (intensityRenderTimeout) clearTimeout(intensityRenderTimeout);
 
     if (box.style.display === 'block' || !box.classList.contains('hidden')) {
         box.classList.add('hidden');
-        box.style.display = ''; 
+        box.style.display = '';
         btn.textContent = '▼ 各地の震度詳細を表示';
-        
+
         intensityClusterGroup.clearLayers();
         if (!map.hasLayer(markerClusterGroup)) map.addLayer(markerClusterGroup);
         return;
@@ -688,37 +663,16 @@ function showIntensityData(event, index) {
     box.style.display = 'block';
     btn.textContent = '▲ 閉じる';
 
-    setTimeout(() => {
-        if (map.hasLayer(markerClusterGroup)) {
-            map.removeLayer(markerClusterGroup); 
-        }
-    }, 400);
-
-    const targetTime = targetEq.timeMs;
-    const targetLocation = targetEq.location;
-    const targetIntensity = String(targetEq.rawIntensity);
-    const scaleToRawMap = { 70: '7', 60: '6+', 55: '6-', 50: '5+', 45: '5-', 40: '4', 30: '3', 20: '2', 10: '1' };
-
-    const matchedData = p2pApiDataList.find(apiData => {
-        if (!apiData.earthquake || !apiData.earthquake.hypocenter) return false;
-        const apiTime = new Date(apiData.earthquake.time).getTime();
-        const timeDiff = Math.abs(apiTime - targetTime);
-        const apiLocation = apiData.earthquake.hypocenter.name || "";
-        const isLocationMatch = apiLocation.includes(targetLocation) || targetLocation.includes(apiLocation);
-        const isTimeMatch = (timeDiff <= 120000) || (isLocationMatch && timeDiff <= 600000);
-        const apiIntensity = scaleToRawMap[apiData.earthquake.maxScale] || "不明";
-        const isIntensityMatch = (apiIntensity === targetIntensity);
-        return isTimeMatch && isLocationMatch && isIntensityMatch;
-    });
+    const matchedData = findMatchedP2pQuake(targetEq);
 
     if (!matchedData || !matchedData.points || matchedData.points.length === 0) {
-        box.innerHTML = '<div class="text-rose-500 font-bold">⚠️ 詳細情報が見つかりませんでした。</div>';
+        box.innerHTML = '<div class="text-rose-500 font-bold">⚠️ 詳細情報が見つかりませんでした</div>';
         return;
     }
 
     const scaleMap = { 70:'7', 60:'6強', 55:'6弱', 50:'5強', 45:'5弱', 40:'4', 30:'3', 20:'2', 10:'1' };
     const intensityGroups = {};
-    
+
     matchedData.points.forEach(point => {
         const scaleStr = scaleMap[point.scale];
         if (!scaleStr) return;
@@ -729,12 +683,12 @@ function showIntensityData(event, index) {
 
     const scaleOrder = ['7', '6強', '6弱', '5強', '5弱', '4', '3', '2', '1'];
     let html = '';
-    
+
     scaleOrder.forEach(scale => {
         if (intensityGroups[scale]) {
             let prefHtml = '';
             for (const [pref, addrs] of Object.entries(intensityGroups[scale])) {
-                const areasStr = addrs.join(', '); 
+                const areasStr = addrs.join(', ');
                 prefHtml += `
                     <div class="flex items-start mb-2 leading-relaxed">
                         <span class="bg-sky-700 text-white text-[11px] py-0.5 rounded-full mr-3 w-[4.5rem] shrink-0 text-center font-bold">
@@ -759,32 +713,78 @@ function showIntensityData(event, index) {
     box.innerHTML = html;
 
     intensityRenderTimeout = setTimeout(() => {
+        if (box.classList.contains('hidden')) return;
         if (map.hasLayer(markerClusterGroup)) {
-            map.removeLayer(markerClusterGroup); 
+            map.removeLayer(markerClusterGroup);
         }
         drawIntensityMarkersOnMap(matchedData.points);
     }, 400);
 }
 
-// P2P地震情報APIのデータを裏側で事前取得する
-async function prefetchApiData() {
+// P2P APIの時刻文字列をJSTミリ秒に変換
+function parseJstTimeMs(timeStr) {
+    if (!timeStr) return NaN;
+    const str = String(timeStr).trim();
+    if (/[+-]\d{2}:\d{2}|Z$/.test(str)) return new Date(str).getTime();
+    return new Date(str.replace(/\//g, '-').replace(' ', 'T') + '+09:00').getTime();
+}
+
+// 配列の中から対象地震に一致する DetailScaleを探す
+function findMatchedP2pQuake(targetEq, sourceList = p2pApiDataList) {
+    if (!targetEq || !Array.isArray(sourceList) || sourceList.length === 0) return null;
+
+    const targetTime = targetEq.timeMs;
+    const targetLocation = (targetEq.location || '').trim();
+    const targetIntensity = String(targetEq.rawIntensity || '').trim();
+    const scaleToRawMap = { 70: '7', 60: '6+', 55: '6-', 50: '5+', 45: '5-', 40: '4', 30: '3', 20: '2', 10: '1' };
+
+    return sourceList.find(apiData => {
+        if (!apiData?.earthquake?.hypocenter || !Array.isArray(apiData.points) || apiData.points.length === 0) {
+            return false;
+        }
+        const apiLocation = (apiData.earthquake.hypocenter.name || '').trim();
+        if (!apiLocation || !targetLocation) return false;
+
+        const apiTime = parseJstTimeMs(apiData.earthquake.time);
+        if (isNaN(apiTime)) return false;
+
+        const timeDiff = Math.abs(apiTime - targetTime);
+        const isLocationMatch = apiLocation.includes(targetLocation) || targetLocation.includes(apiLocation);
+        const isTimeMatch = (timeDiff <= 120000) || (isLocationMatch && timeDiff <= 600000);
+        const apiIntensity = scaleToRawMap[apiData.earthquake.maxScale] || '不明';
+
+        return isTimeMatch && isLocationMatch && (apiIntensity === targetIntensity);
+    }) || null;
+}
+
+// 事前取得：DetailScale のみ100件取得（余分な速報電文で枠を消費しない）
+async function prefetchApiData(skipRedraw = false) {
     try {
-        const res = await fetch('https://api.p2pquake.net/v2/jma/quake?limit=100');
-        p2pApiDataList = await res.json();
-        
+        const res = await fetch('https://api.p2pquake.net/v2/jma/quake?quake_type=DetailScale&limit=100', {
+            cache: 'no-store'
+        });
+        if (!res.ok) return false;
+
+        const json = await res.json();
+        if (!Array.isArray(json)) return false;
+
+        p2pApiDataList = json;
+
         if (p2pApiDataList.length > 0) {
-            // リストの一番最後（最も古いデータ）の時刻を取得
             const oldestApi = p2pApiDataList[p2pApiDataList.length - 1];
-            // 検索時の「5分の遊び」を考慮して、ボーダーラインを設定
-            p2pOldestTimeMs = new Date(oldestApi.earthquake.time).getTime() - 300000; 
+            const oldestMs = parseJstTimeMs(oldestApi?.earthquake?.time);
+            if (!isNaN(oldestMs)) {
+                p2pOldestTimeMs = oldestMs - 300000;
+            }
         }
 
-        // もしすでに画面にリストが表示されていたら、ボタン状態を反映させるために再描画する
-        if (typeof currentDataList !== 'undefined' && currentDataList.length > 0) {
-            showDetail(currentDataList);
+        if (!skipRedraw && typeof currentDataList !== 'undefined' && currentDataList.length > 0) {
+            showDetail(currentDataList.slice(0, 20));
         }
+        return true;
     } catch (error) {
         console.error("APIの事前取得に失敗しました:", error);
+        return false;
     }
 }
 
