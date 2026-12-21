@@ -261,74 +261,67 @@ function showRealtimePopup(title, contentNode, typeClass = '', duration = 60000,
         closePopupWithAnimation();
     });
 
-    let startX = 0;
+        let startX = 0;
     let startY = 0;
     let currentX = 0;
-    let isPointerDown = false;
+    let isDragging = false;
     let swipeDirection = null; // null: 未確定, 'horizontal': 横スワイプ, 'vertical': 縦スクロール
 
-    popup.addEventListener('pointerdown', (e) => {
-        if (e.target === closeBtn) return;
-        startX = e.clientX;
-        startY = e.clientY;
-        currentX = startX;
-        isPointerDown = true;
+    const isInteractiveTarget = (target) => {
+        return Boolean(target && target.closest('.popup-close-btn, a, summary'));
+    };
+
+    const startSwipe = (x, y) => {
+        startX = x;
+        startY = y;
+        currentX = x;
+        isDragging = true;
         swipeDirection = null;
-    });
+    };
 
-    popup.addEventListener('pointermove', (e) => {
-        if (!isPointerDown || swipeDirection === 'vertical') return;
+    // 戻り値: 横スワイプ中であれば true
+    const moveSwipe = (x, y) => {
+        if (!isDragging || swipeDirection === 'vertical') return false;
 
-        const deltaX = e.clientX - startX;
-        const deltaY = e.clientY - startY;
+        const deltaX = x - startX;
+        const deltaY = y - startY;
 
         if (!swipeDirection) {
-            // 10px未満の微動は無視
-            if (Math.abs(deltaX) < 10 && Math.abs(deltaY) < 10) return;
+            // ブラウザのスクロール開始判定(~8px)より早い6px時点で方向を確定させる
+            if (Math.abs(deltaX) < 6 && Math.abs(deltaY) < 6) return false;
 
-            // 横方向が明確に大きい（18px以上かつ縦の1.5倍以上、かつ左方向）ときだけ横スワイプ開始
-            if (deltaX < -18 && Math.abs(deltaX) > Math.abs(deltaY) * 1.5) {
+            if (deltaX < 0 && Math.abs(deltaX) > Math.abs(deltaY)) {
                 swipeDirection = 'horizontal';
                 popup.style.transition = 'none';
-                if (!popup.hasPointerCapture(e.pointerId)) {
-                    popup.setPointerCapture(e.pointerId);
-                }
-            } else if (Math.abs(deltaY) >= 10) {
-                // 縦方向の動きが出たら即座にブラウザのネイティブスクロールへ譲る
+            } else if (Math.abs(deltaY) >= Math.abs(deltaX)) {
                 swipeDirection = 'vertical';
-                return;
+                return false;
             } else {
-                return;
+                return false;
             }
         }
 
-        currentX = e.clientX;
-        if (deltaX < 0) {
-            popup.style.transform = `translateX(${deltaX}px)`;
-            popup.style.opacity = String(Math.max(0, 1 - (Math.abs(deltaX) / 150)));
-        }
-    });
+        currentX = x;
+        const clampedX = Math.min(0, deltaX);
+        popup.style.transform = `translateX(${clampedX}px)`;
+        popup.style.opacity = String(Math.max(0, 1 - (Math.abs(clampedX) / 150)));
+        return true;
+    };
 
-    const endDrag = (e) => {
-        if (!isPointerDown) return;
-        isPointerDown = false;
+    const finishSwipe = () => {
+        if (!isDragging) return;
+        isDragging = false;
 
         const wasHorizontal = swipeDirection === 'horizontal';
         swipeDirection = null;
 
-        if (popup.hasPointerCapture(e.pointerId)) {
-            popup.releasePointerCapture(e.pointerId);
-        }
-
         if (!wasHorizontal) return;
 
-        let deltaX = currentX - startX;
+        const deltaX = Math.min(0, currentX - startX);
 
         if (deltaX < -50) {
             closePopupWithAnimation();
         } else {
-            if (deltaX > 0) deltaX = 0;
-
             const snapBack = popup.animate([
                 { transform: `translateX(${deltaX}px)`, opacity: popup.style.opacity || '1' },
                 { transform: 'translateX(0px)', opacity: '1' }
@@ -345,8 +338,48 @@ function showRealtimePopup(title, contentNode, typeClass = '', duration = 60000,
         }
     };
 
-    popup.addEventListener('pointerup', endDrag);
-    popup.addEventListener('pointercancel', endDrag);
+    // タッチ操作
+    popup.addEventListener('touchstart', (e) => {
+        if (e.touches.length !== 1 || isInteractiveTarget(e.target)) return;
+        startSwipe(e.touches[0].clientX, e.touches[0].clientY);
+    }, { passive: true });
+
+    popup.addEventListener('touchmove', (e) => {
+        if (!isDragging || e.touches.length !== 1) return;
+        const isHorizontal = moveSwipe(e.touches[0].clientX, e.touches[0].clientY);
+        if (isHorizontal && e.cancelable) {
+            e.preventDefault();
+        }
+    }, { passive: false });
+
+    popup.addEventListener('touchend', finishSwipe);
+    popup.addEventListener('touchcancel', finishSwipe);
+
+    // PC通常表示
+    popup.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'touch' || e.button !== 0 || isInteractiveTarget(e.target)) return;
+        startSwipe(e.clientX, e.clientY);
+    });
+
+    popup.addEventListener('pointermove', (e) => {
+        if (e.pointerType === 'touch' || !isDragging) return;
+        const prevDir = swipeDirection;
+        const isHorizontal = moveSwipe(e.clientX, e.clientY);
+        if (isHorizontal && prevDir !== 'horizontal' && !popup.hasPointerCapture(e.pointerId)) {
+            popup.setPointerCapture(e.pointerId);
+        }
+    });
+
+    const endPointerDrag = (e) => {
+        if (e.pointerType === 'touch') return;
+        if (popup.hasPointerCapture(e.pointerId)) {
+            popup.releasePointerCapture(e.pointerId);
+        }
+        finishSwipe();
+    };
+
+    popup.addEventListener('pointerup', endPointerDrag);
+    popup.addEventListener('pointercancel', endPointerDrag);
 
     container.prepend(popup);
     syncNotificationContainerState(container);
