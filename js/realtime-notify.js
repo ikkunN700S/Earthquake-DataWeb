@@ -258,78 +258,70 @@ function showRealtimePopup(title, contentNode, typeClass = '', duration = 60000,
     };
 
     closeBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
         closePopupWithAnimation();
     });
 
-    let startX = 0;
+        let startX = 0;
     let startY = 0;
     let currentX = 0;
-    let isPointerDown = false;
+    let isDragging = false;
     let swipeDirection = null; // null: 未確定, 'horizontal': 横スワイプ, 'vertical': 縦スクロール
 
-    popup.addEventListener('pointerdown', (e) => {
-        if (e.target === closeBtn) return;
-        startX = e.clientX;
-        startY = e.clientY;
-        currentX = startX;
-        isPointerDown = true;
+    const isInteractiveTarget = (target) => {
+        return Boolean(target && target.closest('.popup-close-btn, a, summary'));
+    };
+
+    const startSwipe = (x, y) => {
+        startX = x;
+        startY = y;
+        currentX = x;
+        isDragging = true;
         swipeDirection = null;
-    });
+    };
 
-    popup.addEventListener('pointermove', (e) => {
-        if (!isPointerDown || swipeDirection === 'vertical') return;
+    // 戻り値: 横スワイプ中であれば true
+    const moveSwipe = (x, y) => {
+        if (!isDragging || swipeDirection === 'vertical') return false;
 
-        const deltaX = e.clientX - startX;
-        const deltaY = e.clientY - startY;
+        const deltaX = x - startX;
+        const deltaY = y - startY;
 
         if (!swipeDirection) {
-            // 10px未満の微動は無視
-            if (Math.abs(deltaX) < 10 && Math.abs(deltaY) < 10) return;
+            // ブラウザのスクロール開始判定(~8px)より早い6px時点で方向を確定させる
+            if (Math.abs(deltaX) < 6 && Math.abs(deltaY) < 6) return false;
 
-            // 横方向が明確に大きい（18px以上かつ縦の1.5倍以上、かつ左方向）ときだけ横スワイプ開始
-            if (deltaX < -18 && Math.abs(deltaX) > Math.abs(deltaY) * 1.5) {
+            if (deltaX < 0 && Math.abs(deltaX) > Math.abs(deltaY)) {
                 swipeDirection = 'horizontal';
                 popup.style.transition = 'none';
-                if (!popup.hasPointerCapture(e.pointerId)) {
-                    popup.setPointerCapture(e.pointerId);
-                }
-            } else if (Math.abs(deltaY) >= 10) {
-                // 縦方向の動きが出たら即座にブラウザのネイティブスクロールへ譲る
+            } else if (Math.abs(deltaY) >= Math.abs(deltaX)) {
                 swipeDirection = 'vertical';
-                return;
+                return false;
             } else {
-                return;
+                return false;
             }
         }
 
-        currentX = e.clientX;
-        if (deltaX < 0) {
-            popup.style.transform = `translateX(${deltaX}px)`;
-            popup.style.opacity = String(Math.max(0, 1 - (Math.abs(deltaX) / 150)));
-        }
-    });
+        currentX = x;
+        const clampedX = Math.min(0, deltaX);
+        popup.style.transform = `translateX(${clampedX}px)`;
+        popup.style.opacity = String(Math.max(0, 1 - (Math.abs(clampedX) / 150)));
+        return true;
+    };
 
-    const endDrag = (e) => {
-        if (!isPointerDown) return;
-        isPointerDown = false;
+    const finishSwipe = () => {
+        if (!isDragging) return;
+        isDragging = false;
 
         const wasHorizontal = swipeDirection === 'horizontal';
         swipeDirection = null;
 
-        if (popup.hasPointerCapture(e.pointerId)) {
-            popup.releasePointerCapture(e.pointerId);
-        }
-
         if (!wasHorizontal) return;
 
-        let deltaX = currentX - startX;
+        const deltaX = Math.min(0, currentX - startX);
 
         if (deltaX < -50) {
             closePopupWithAnimation();
         } else {
-            if (deltaX > 0) deltaX = 0;
-
             const snapBack = popup.animate([
                 { transform: `translateX(${deltaX}px)`, opacity: popup.style.opacity || '1' },
                 { transform: 'translateX(0px)', opacity: '1' }
@@ -346,8 +338,48 @@ function showRealtimePopup(title, contentNode, typeClass = '', duration = 60000,
         }
     };
 
-    popup.addEventListener('pointerup', endDrag);
-    popup.addEventListener('pointercancel', endDrag);
+    // タッチ操作
+    popup.addEventListener('touchstart', (e) => {
+        if (e.touches.length !== 1 || isInteractiveTarget(e.target)) return;
+        startSwipe(e.touches[0].clientX, e.touches[0].clientY);
+    }, { passive: true });
+
+    popup.addEventListener('touchmove', (e) => {
+        if (!isDragging || e.touches.length !== 1) return;
+        const isHorizontal = moveSwipe(e.touches[0].clientX, e.touches[0].clientY);
+        if (isHorizontal && e.cancelable) {
+            e.preventDefault();
+        }
+    }, { passive: false });
+
+    popup.addEventListener('touchend', finishSwipe);
+    popup.addEventListener('touchcancel', finishSwipe);
+
+    // PC通常表示
+    popup.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'touch' || e.button !== 0 || isInteractiveTarget(e.target)) return;
+        startSwipe(e.clientX, e.clientY);
+    });
+
+    popup.addEventListener('pointermove', (e) => {
+        if (e.pointerType === 'touch' || !isDragging) return;
+        const prevDir = swipeDirection;
+        const isHorizontal = moveSwipe(e.clientX, e.clientY);
+        if (isHorizontal && prevDir !== 'horizontal' && !popup.hasPointerCapture(e.pointerId)) {
+            popup.setPointerCapture(e.pointerId);
+        }
+    });
+
+    const endPointerDrag = (e) => {
+        if (e.pointerType === 'touch') return;
+        if (popup.hasPointerCapture(e.pointerId)) {
+            popup.releasePointerCapture(e.pointerId);
+        }
+        finishSwipe();
+    };
+
+    popup.addEventListener('pointerup', endPointerDrag);
+    popup.addEventListener('pointercancel', endPointerDrag);
 
     container.prepend(popup);
     syncNotificationContainerState(container);
@@ -847,7 +879,6 @@ async function checkSpecialAdvisoriesOnLoad() {
             const bodyEl = document.createElement('div');
             bodyEl.style.cssText = `font-size: 12px; color: #f1f2f6; margin-top: 6px; padding: 8px; background: rgba(0,0,0,0.3); border-radius: 4px; line-height: 1.5; max-height: min(260px, 40dvh); overflow-y: auto; border: 1px solid ${bodyBorderColor}; white-space: pre-wrap;`;
             bodyEl.textContent = data.content;
-            bodyEl.addEventListener('pointerdown', (e) => e.stopPropagation());
             fragment.append(bodyEl);
 
             // 下部フッター行（左: 発表日時 / 右下: 気象庁ページリンク）
@@ -867,7 +898,6 @@ async function checkSpecialAdvisoriesOnLoad() {
                 linkEl.rel = 'noopener noreferrer';
                 linkEl.style.cssText = `color: ${isKaisetsu ? '#2ed573' : '#70a1ff'}; text-decoration: underline; font-weight: bold; white-space: nowrap; cursor: pointer;`;
                 linkEl.textContent = '気象庁ページで詳細を見る ↗';
-                linkEl.addEventListener('pointerdown', (e) => e.stopPropagation());
                 footerEl.append(linkEl);
             }
 
@@ -1039,7 +1069,6 @@ function renderTsunamiCsvPopup(data) {
     if (areas.length > 0) {
         const areaListEl = document.createElement('div');
         areaListEl.style.cssText = 'margin-top: 8px; font-size: 12px; max-height: min(150px, 28vh); overflow-y: auto; padding-right: 4px;';
-        areaListEl.addEventListener('pointerdown', (e) => e.stopPropagation());
 
         areas.forEach(area => {
             const gradeInfo = gradeMap[area.grade] || { label: area.kindName || '津波情報', color: '#fff', bg: 'transparent' };
@@ -1048,7 +1077,7 @@ function renderTsunamiCsvPopup(data) {
             rowEl.style.cssText = `margin-bottom: 4px; padding: 4px 6px; background: ${gradeInfo.bg}; border-left: 3px solid ${gradeInfo.color};`;
 
             const labelEl = document.createElement('strong');
-            labelEl.style.cssText = `color: ${gradeInfo.color}; display: inline-block; min-width: 72px;`;
+            labelEl.style.cssText = `color: ${gradeInfo.color}; display: inline-block; min-width: 72px; touch-action: pan-y;`;
             labelEl.textContent = gradeInfo.label;
             rowEl.append(labelEl, ' ');
 
@@ -1119,16 +1148,14 @@ function renderTsunamiCsvPopup(data) {
 
         if (mainComment) {
             const commentEl = document.createElement('div');
-            commentEl.style.cssText = 'font-size: 11px; color: #dfe4ea; margin-top: 6px; line-height: 1.4; white-space: pre-wrap; max-height: 90px; overflow-y: auto;';
+            commentEl.style.cssText = 'font-size: 11px; color: #dfe4ea; margin-top: 6px; line-height: 1.4; white-space: pre-wrap; max-height: 90px; overflow-y: auto; touch-action: pan-y;';
             commentEl.textContent = mainComment;
-            commentEl.addEventListener('pointerdown', (e) => e.stopPropagation());
             fragment.append(commentEl);
         }
 
         if (guideComment) {
             const detailsEl = document.createElement('details');
             detailsEl.style.cssText = 'margin-top: 6px; font-size: 11px; color: #ced6e0;';
-            detailsEl.addEventListener('pointerdown', (e) => e.stopPropagation());
 
             const summaryEl = document.createElement('summary');
             summaryEl.style.cssText = 'cursor: pointer; color: #70a1ff; user-select: none;';
