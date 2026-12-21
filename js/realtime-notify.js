@@ -258,7 +258,6 @@ function showRealtimePopup(title, contentNode, typeClass = '', duration = 60000,
     };
 
     closeBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
         closePopupWithAnimation();
     });
 
@@ -847,7 +846,6 @@ async function checkSpecialAdvisoriesOnLoad() {
             const bodyEl = document.createElement('div');
             bodyEl.style.cssText = `font-size: 12px; color: #f1f2f6; margin-top: 6px; padding: 8px; background: rgba(0,0,0,0.3); border-radius: 4px; line-height: 1.5; max-height: min(260px, 40dvh); overflow-y: auto; border: 1px solid ${bodyBorderColor}; white-space: pre-wrap;`;
             bodyEl.textContent = data.content;
-            bodyEl.addEventListener('pointerdown', (e) => e.stopPropagation());
             fragment.append(bodyEl);
 
             // 下部フッター行（左: 発表日時 / 右下: 気象庁ページリンク）
@@ -867,7 +865,6 @@ async function checkSpecialAdvisoriesOnLoad() {
                 linkEl.rel = 'noopener noreferrer';
                 linkEl.style.cssText = `color: ${isKaisetsu ? '#2ed573' : '#70a1ff'}; text-decoration: underline; font-weight: bold; white-space: nowrap; cursor: pointer;`;
                 linkEl.textContent = '気象庁ページで詳細を見る ↗';
-                linkEl.addEventListener('pointerdown', (e) => e.stopPropagation());
                 footerEl.append(linkEl);
             }
 
@@ -1039,7 +1036,6 @@ function renderTsunamiCsvPopup(data) {
     if (areas.length > 0) {
         const areaListEl = document.createElement('div');
         areaListEl.style.cssText = 'margin-top: 8px; font-size: 12px; max-height: min(150px, 28vh); overflow-y: auto; padding-right: 4px;';
-        areaListEl.addEventListener('pointerdown', (e) => e.stopPropagation());
 
         areas.forEach(area => {
             const gradeInfo = gradeMap[area.grade] || { label: area.kindName || '津波情報', color: '#fff', bg: 'transparent' };
@@ -1048,7 +1044,7 @@ function renderTsunamiCsvPopup(data) {
             rowEl.style.cssText = `margin-bottom: 4px; padding: 4px 6px; background: ${gradeInfo.bg}; border-left: 3px solid ${gradeInfo.color};`;
 
             const labelEl = document.createElement('strong');
-            labelEl.style.cssText = `color: ${gradeInfo.color}; display: inline-block; min-width: 72px;`;
+            labelEl.style.cssText = `color: ${gradeInfo.color}; display: inline-block; min-width: 72px; touch-action: pan-y;`;
             labelEl.textContent = gradeInfo.label;
             rowEl.append(labelEl, ' ');
 
@@ -1119,16 +1115,14 @@ function renderTsunamiCsvPopup(data) {
 
         if (mainComment) {
             const commentEl = document.createElement('div');
-            commentEl.style.cssText = 'font-size: 11px; color: #dfe4ea; margin-top: 6px; line-height: 1.4; white-space: pre-wrap; max-height: 90px; overflow-y: auto;';
+            commentEl.style.cssText = 'font-size: 11px; color: #dfe4ea; margin-top: 6px; line-height: 1.4; white-space: pre-wrap; max-height: 90px; overflow-y: auto; touch-action: pan-y;';
             commentEl.textContent = mainComment;
-            commentEl.addEventListener('pointerdown', (e) => e.stopPropagation());
             fragment.append(commentEl);
         }
 
         if (guideComment) {
             const detailsEl = document.createElement('details');
             detailsEl.style.cssText = 'margin-top: 6px; font-size: 11px; color: #ced6e0;';
-            detailsEl.addEventListener('pointerdown', (e) => e.stopPropagation());
 
             const summaryEl = document.createElement('summary');
             summaryEl.style.cssText = 'cursor: pointer; color: #70a1ff; user-select: none;';
