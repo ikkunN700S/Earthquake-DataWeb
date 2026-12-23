@@ -25,8 +25,19 @@ if ('serviceWorker' in navigator) {
         .catch(err => console.error('SW登録失敗:', err));
 }
 
-const CSV_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vSn6ZKPAr4mlAX68W1UVmp8wchoAn2qz2yUhCuIop_oI015bBHQPRL9iqZvUB6fAfQbKwWQ5X0QVKYZ/pub?gid=1745802546&single=true&output=csv';
+const CSV_URL_RECENT = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vSn6ZKPAr4mlAX68W1UVmp8wchoAn2qz2yUhCuIop_oI015bBHQPRL9iqZvUB6fAfQbKwWQ5X0QVKYZ/pub?gid=839015119&single=true&output=csv';
+const CSV_URL_ALL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vSn6ZKPAr4mlAX68W1UVmp8wchoAn2qz2yUhCuIop_oI015bBHQPRL9iqZvUB6fAfQbKwWQ5X0QVKYZ/pub?gid=1745802546&single=true&output=csv';
 const JSON_URL = 'centers.json';
+
+let isAllHistoryLoaded = false;  // 全件CSVを読み込み済みかどうか
+let recentOldestTimeMs = null;   // 直近CSVの最古地震の時刻(ms)
+let isLoadingAllHistory = false; // 全件CSV読み込み中フラグ
+
+// 詳細パネルのスクロール追加表示用
+const DETAIL_PAGE_SIZE = 20;
+let renderedDetailList = [];
+let renderedDetailCount = 0;
+let detailScrollObserver = null;
 
 let map;
 let markerClusterGroup; // クラスタリング用のグループ
@@ -211,10 +222,15 @@ function resetSelection() {
     }
 
     if (currentDataList.length > 0) {
-        // 直近20件を表示させる
-        showDetail(currentDataList.slice(0, 20));
+        showDetail(currentDataList);
     } else {
-        document.getElementById('details').innerHTML = ''; // 0件の場合は空にする
+        renderedDetailList = [];
+        renderedDetailCount = 0;
+        if (detailScrollObserver) {
+            detailScrollObserver.disconnect();
+            detailScrollObserver = null;
+        }
+        document.getElementById('details').innerHTML = '';
     }
 }
 
@@ -242,134 +258,181 @@ function setDefaultDates() {
     document.getElementById('search-date-end').value = formatYMD(today);
 }
 
-// データの読み込み
+// CSVテキストを地震データ配列に変換する共通関数
+function parseEarthquakeCsvText(csvText) {
+    return parseCSV(csvText).map(row => {
+        const [time, mag, location, intensity, lat, lon, depth, comment] = row;
+        return {
+            time,
+            mag: parseFloat(mag) || 0,
+            location: location ? location.trim() : "",
+            intensityLevel: getIntensityLevel(intensity),
+            rawIntensity: intensity ? intensity.trim() : "",
+            csvLat: lat,
+            csvLon: lon,
+            depth: (depth && depth.trim() !== "") ? depth.trim() : "データなし",
+            comment: (comment && comment.trim() !== "") ? comment.trim() : "データなし",
+            timeMs: time ? new Date(time).getTime() : 0
+        };
+    })
+    .filter(eq => eq.time)
+    .sort((a, b) => b.timeMs - a.timeMs);
+}
+
+// キャッシュを回避してCSVを取得する補助関数
+async function fetchEarthquakeCsv(url) {
+    const separator = url.includes('?') ? '&' : '?';
+    const res = await fetch(`${url}${separator}_=${Date.now()}`);
+    if (!res.ok) throw new Error(`CSV取得失敗: HTTP ${res.status}`);
+    const csvText = await res.text();
+    return parseEarthquakeCsvText(csvText);
+}
+
+// 必要に応じて全件CSVを追加読み込みする関数
+async function loadAllHistoryIfNeeded(startMs) {
+    if (isAllHistoryLoaded || isLoadingAllHistory) return;
+
+    // 開始日が未指定(0)、または直近CSVのカバー範囲より古い日付が要求された場合のみ全件取得
+    const needsAll = (startMs === 0) || (recentOldestTimeMs !== null && startMs < recentOldestTimeMs);
+    if (!needsAll) return;
+
+    isLoadingAllHistory = true;
+    const searchBtn = document.getElementById('btn-search');
+    const resultCountEl = document.getElementById('result-count');
+    if (searchBtn) searchBtn.disabled = true;
+    if (resultCountEl) resultCountEl.textContent = '過去の全データを読み込み中...';
+
+    try {
+        console.log('検索範囲が直近データを超えているため、全件CSVを読み込みます');
+        allEarthquakes = await fetchEarthquakeCsv(CSV_URL_ALL);
+        isAllHistoryLoaded = true;
+    } catch (error) {
+        console.error('全件CSVの読み込みに失敗しました:', error);
+        alert('過去データの読み込みに失敗しました。通信状況を確認してください。');
+    } finally {
+        isLoadingAllHistory = false;
+        if (searchBtn) searchBtn.disabled = false;
+    }
+}
+
+// データの読み込み（初回は直近シートのみ取得）
 async function loadData() {
-    setDefaultDates(); // 日付の初期値をセット
+    setDefaultDates();
     initMap();
     try {
-        const [jsonRes, csvRes] = await Promise.all([fetch(JSON_URL), fetch(CSV_URL)]);
+        const targetCsvUrl = (CSV_URL_RECENT && !CSV_URL_RECENT.includes('ここに'))
+            ? CSV_URL_RECENT
+            : CSV_URL_ALL;
+
+        const [jsonRes, recentList] = await Promise.all([
+            fetch(JSON_URL),
+            fetchEarthquakeCsv(targetCsvUrl)
+        ]);
         centerCoordinates = await jsonRes.json();
-        const csvText = await csvRes.text();
-        
-        allEarthquakes = parseCSV(csvText).map(row => {
-            const [time, mag, location, intensity, lat, lon, depth, comment] = row;
-            return { 
-                time, 
-                mag: parseFloat(mag) || 0, 
-                location: location ? location.trim() : "", 
-                intensityLevel: getIntensityLevel(intensity), 
-                rawIntensity: intensity ? intensity.trim() : "", 
-                csvLat: lat, 
-                csvLon: lon,
-                // 深さとコメントがない（古いデータ）場合は「データなし」を代入
-                depth: (depth && depth.trim() !== "") ? depth.trim() : "データなし",
-                comment: (comment && comment.trim() !== "") ? comment.trim() : "データなし",
-                timeMs: time ? new Date(time).getTime() : 0
-            };
-        })
-        .filter(eq => eq.time) // 時刻がない不正な空行だけを安全に除外
-        .sort((a, b) => b.timeMs - a.timeMs);
+        allEarthquakes = recentList;
 
-        // 初期表示は「検索ボタンを押した場合と同じ挙動」
-        executeSearch();
+        if (targetCsvUrl === CSV_URL_ALL) {
+            isAllHistoryLoaded = true;
+        } else if (allEarthquakes.length > 0) {
+            recentOldestTimeMs = allEarthquakes[allEarthquakes.length - 1].timeMs;
+        }
 
+        await executeSearch();
     } catch (e) {
         console.error("読み込みエラー:", e);
     }
 }
 
-// 検索実行ロジック
-function executeSearch() {
+// 検索実行ロジック（必要に応じて全件CSVを自動取得）
+async function executeSearch() {
     const locQuery = document.getElementById('search-location').value;
     const minIntensity = parseFloat(document.getElementById('search-intensity').value);
     const minMag = parseFloat(document.getElementById('search-mag').value) || 0;
-    
+
     const startDateStr = document.getElementById('search-date-start').value;
     const endDateStr = document.getElementById('search-date-end').value;
     const startMs = startDateStr ? new Date(startDateStr + "T00:00:00").getTime() : 0;
     const endMs = endDateStr ? new Date(endDateStr + "T23:59:59").getTime() : Infinity;
 
-    // 絞り込んだ結果を変数に保存
+    // 検索範囲が直近シートより前なら全件CSVを遅延ロード
+    await loadAllHistoryIfNeeded(startMs);
+
     currentDataList = allEarthquakes.filter(eq => {
         const matchLoc = eq.location.includes(locQuery);
         const matchInt = eq.intensityLevel >= minIntensity;
         const matchMag = eq.mag >= minMag;
         const matchDate = eq.timeMs >= startMs && eq.timeMs <= endMs;
-        
+
         return matchLoc && matchInt && matchMag && matchDate;
     });
 
-    // 各データに現在のリスト内での絶対的インデックスを付与
     currentDataList.forEach((eq, index) => {
         eq.listIndex = index;
     });
 
-    // ピンを再配置
     updateDisplay(currentDataList, "検索結果");
     resetSelection();
 }
 
 // 検索ボタンのイベント
 document.getElementById('btn-search').addEventListener('click', () => {
-    // 検索実行時はUSGSレイヤーを強制OFFにし、トグルの見た目もOFFにする
     if (typeof forceUsgsState === 'function') forceUsgsState(false);
     executeSearch();
 });
 
 // 検索条件のリセット機能
 document.getElementById('btn-reset').addEventListener('click', () => {
-    // リセット時はUSGSレイヤーを強制ONにし、トグルの見た目もONにする
     if (typeof forceUsgsState === 'function') forceUsgsState(true);
-    
-    // 各入力項目を空、または初期値に戻す
+
     document.getElementById('search-location').value = '';
     document.getElementById('search-intensity').selectedIndex = 0;
     document.getElementById('search-mag').value = '';
-    
-    // 日付をデフォルトに戻す
-    setDefaultDates();
 
-    // 初期状態に戻した上で、自動的に検索を実行する
+    setDefaultDates();
     executeSearch();
 });
 
-// データ手動更新（最新のCSVのみ再取得）機能
+// データ手動更新機能（全件未取得なら直近シートだけ軽量更新）
 document.getElementById('btn-update').addEventListener('click', async (e) => {
     if (typeof refreshCsvNotifications === 'function') {
         refreshCsvNotifications();
     }
     const btn = e.target;
     const originalText = btn.textContent;
-    
-    // ボタンの連打防止と、ユーザーへの「更新中」のアピール
+
     btn.textContent = '更新中...';
     btn.disabled = true;
 
-    try {
-        // スプレッドシート（CSV）から最新データだけを再ダウンロード
-        const csvRes = await fetch(CSV_URL);
-        const csvText = await csvRes.text();
-        
-        // データを解析して allEarthquakes を上書きする
-        allEarthquakes = parseCSV(csvText).map(row => {
-            const [time, mag, location, intensity, lat, lon, depth, comment] = row;
-            return { 
-                time, 
-                mag: parseFloat(mag) || 0, 
-                location: location ? location.trim() : "", 
-                intensityLevel: getIntensityLevel(intensity), 
-                rawIntensity: intensity ? intensity.trim() : "", 
-                csvLat: lat, 
-                csvLon: lon,
-                // ★ 深さとコメントがない（古いデータ）場合は「データなし」を代入
-                depth: (depth && depth.trim() !== "") ? depth.trim() : "データなし",
-                comment: (comment && comment.trim() !== "") ? comment.trim() : "データなし",
-                timeMs: time ? new Date(time).getTime() : 0
-            };
-        })
-        .filter(eq => eq.time) // 時刻がない不正な空行だけを安全に除外
-        .sort((a, b) => b.timeMs - a.timeMs);
+        try {
+        const hasRecentUrl = CSV_URL_RECENT && !CSV_URL_RECENT.includes('ここに');
 
+        if (hasRecentUrl) {
+            // 常に軽量な直近CSVのみを再取得する
+            const latestRecent = await fetchEarthquakeCsv(CSV_URL_RECENT);
+
+            if (isAllHistoryLoaded) {
+                // 全件読み込み済みの場合は、手元の全件データと最新500件をマージ（重複は時刻＋震央で除外）
+                const mergedMap = new Map();
+                for (const eq of allEarthquakes) {
+                    mergedMap.set(`${eq.time}_${eq.location}`, eq);
+                }
+                for (const eq of latestRecent) {
+                    mergedMap.set(`${eq.time}_${eq.location}`, eq);
+                }
+                allEarthquakes = Array.from(mergedMap.values()).sort((a, b) => b.timeMs - a.timeMs);
+            } else {
+                // 全件未読み込みの場合は、そのまま直近データで上書き
+                allEarthquakes = latestRecent;
+                if (allEarthquakes.length > 0) {
+                    recentOldestTimeMs = allEarthquakes[allEarthquakes.length - 1].timeMs;
+                }
+            }
+        } else {
+            allEarthquakes = await fetchEarthquakeCsv(CSV_URL_ALL);
+            isAllHistoryLoaded = true;
+        }
+
+        // GASデータとAPI地震データが一致しているか判定し不一致ならばAPIデータ更新
         if (allEarthquakes.length > 0) {
             const latestGasEq = allEarthquakes[0];
             if (!findMatchedP2pQuake(latestGasEq)) {
@@ -378,14 +441,11 @@ document.getElementById('btn-update').addEventListener('click', async (e) => {
             }
         }
 
-        // 最新のデータを使って、現在の検索条件のまま画面を再描画する
-        executeSearch();
-        
+        await executeSearch();
     } catch (error) {
         console.error("更新エラー:", error);
         alert("データの更新に失敗しました。通信状況を確認してください。");
     } finally {
-        // 処理が終わったらボタンを元の状態に戻す
         btn.textContent = originalText;
         btn.disabled = false;
     }
@@ -538,93 +598,142 @@ function getIntensityClass(rawIntensity) {
     return classMap[rawIntensity] || '';
 }
 
-// 詳細表示
+// 地震カード1件分のHTMLを生成する補助関数
+function createEarthquakeCardHtml(data) {
+    const index = data.listIndex;
+
+    const displayIntensity = data.rawIntensity
+        .replace('5-', '5弱').replace('5+', '5強')
+        .replace('6-', '6弱').replace('6+', '6強');
+
+    const d = new Date(data.time);
+    const searchDateStr = `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${d.getHours()}時${d.getMinutes()}分`;
+    const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(searchDateStr + ' ' + data.location + ' 地震')}`;
+
+    const isOutOfRange = p2pOldestTimeMs !== null && data.timeMs < p2pOldestTimeMs;
+
+    const buttonHtml = isOutOfRange
+        ? `<button class="w-full mt-3 bg-navy-700 text-slate-400 text-xs py-2 px-3 rounded cursor-not-allowed opacity-70" disabled>⚠️ API提供期間外（古いデータ）</button>`
+        : `<button class="w-full mt-3 bg-navy-700 hover:bg-navy-600 text-slate-200 text-xs py-2 px-3 rounded transition-colors" onclick="showIntensityData(event, ${index})">▼ 各地の震度詳細を表示</button>`;
+
+    let badgesHtml = '';
+    if (data.comment === 'データなし') {
+        badgesHtml += `<span class="bg-slate-500 text-white px-2 py-0.5 rounded text-xs font-bold mr-1 inline-block mb-1">情報なし</span>`;
+    } else {
+        if (data.comment.includes('緊急地震速報')) {
+            badgesHtml += `<span class="bg-rose-500 text-white px-2 py-0.5 rounded text-xs font-bold mr-1 inline-block mb-1">🚨 緊急地震速報</span>`;
+        }
+        if (data.comment.includes('津波の心配はありません')) {
+            badgesHtml += `<span class="bg-emerald-500 text-white px-2 py-0.5 rounded text-xs font-bold mr-1 inline-block mb-1">🌊 津波心配なし</span>`;
+        } else if (data.comment.includes('若干の海面変動')) {
+            badgesHtml += `<span class="bg-amber-500 text-white px-2 py-0.5 rounded text-xs font-bold mr-1 inline-block mb-1">🌊 海面変動あり</span>`;
+        } else if (data.comment.includes('津波警報') || data.comment.includes('津波注意報')) {
+            badgesHtml += `<span class="bg-rose-500 text-white px-2 py-0.5 rounded text-xs font-bold mr-1 inline-block mb-1">⚠️ 津波情報発表中</span>`;
+        }
+    }
+
+    const displayDepth = data.depth === 'データなし' ? '-' : (data.depth === 'ごく浅い' || data.depth === '不明') ? data.depth : `${data.depth}km`;
+    const colorClass = SHINDO_COLORS[displayIntensity] || 'bg-navy-700 text-white';
+
+    return `
+        <div class="bg-navy-800 border border-navy-700 rounded-lg mb-4 shadow-md overflow-hidden cursor-pointer hover:border-accent transition-colors" onclick="handleCardClick(${index})">
+            <div class="px-4 py-2 flex items-center gap-3 ${colorClass} border-none">
+                <span class="text-sm font-bold bg-white/20 px-2 py-0.5 rounded backdrop-blur-sm whitespace-nowrap">震度 ${displayIntensity}</span>
+                <span class="text-[1.05rem] font-bold">${data.location}</span>
+            </div>
+            
+            <div class="p-3 bg-navy-800">
+                ${badgesHtml ? `<div class="mb-2">${badgesHtml}</div>` : ''}
+                
+                <div class="space-y-1.5 text-sm">
+                    <div class="flex justify-between items-center border-b border-navy-700 pb-1.5">
+                        <span class="text-slate-400">発生時刻</span>
+                        <strong class="text-slate-200">${new Date(data.time).toLocaleString('ja-JP', { year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' })}</strong>
+                    </div>
+                    <div class="flex justify-between items-center border-b border-navy-700 pb-1.5">
+                        <span class="text-slate-400">震央</span>
+                        <strong class="text-slate-200">${data.location}</strong>
+                    </div>
+                    <div class="flex justify-between items-center border-b border-navy-700 pb-1.5">
+                        <span class="text-slate-400">規模</span>
+                        <strong class="text-slate-200">M ${data.mag.toFixed(1)}</strong>
+                    </div>
+                    <div class="flex justify-between items-center pb-1">
+                        <span class="text-slate-400">深さ</span>
+                        <strong class="text-slate-200">${displayDepth}</strong>
+                    </div>
+                </div>
+
+                ${buttonHtml}
+                
+                <div class="mt-2 text-right">
+                    <a href="${searchUrl}" target="_blank" rel="noopener noreferrer" class="text-xs text-accent hover:text-sky-300 underline" onclick="event.stopPropagation();">情報を検索</a>
+                </div>
+
+                <div id="intensity-box-${index}" class="hidden mt-3 pt-3 border-t border-navy-700 text-sm"></div>
+            </div>
+        </div>
+    `;
+}
+
+// 次の20件を詳細パネルへ追記する関数
+function appendNextDetailBatch() {
+    const detailsDiv = document.getElementById('details');
+    if (!detailsDiv || renderedDetailCount >= renderedDetailList.length) return;
+
+    const existingSentinel = document.getElementById('details-load-more-sentinel');
+    if (existingSentinel) existingSentinel.remove();
+
+    const nextSlice = renderedDetailList.slice(renderedDetailCount, renderedDetailCount + DETAIL_PAGE_SIZE);
+    const html = nextSlice.map(createEarthquakeCardHtml).join('');
+    detailsDiv.insertAdjacentHTML('beforeend', html);
+    renderedDetailCount += nextSlice.length;
+
+    // まだ残りがあれば最下部に監視用センチネルを再配置
+    if (renderedDetailCount < renderedDetailList.length) {
+        const remaining = renderedDetailList.length - renderedDetailCount;
+        const sentinel = document.createElement('div');
+        sentinel.id = 'details-load-more-sentinel';
+        sentinel.className = 'text-center py-3 text-xs text-slate-400 cursor-pointer hover:text-slate-200 select-none';
+        sentinel.textContent = `さらに表示（残り ${remaining} 件）`;
+        sentinel.addEventListener('click', appendNextDetailBatch);
+        detailsDiv.appendChild(sentinel);
+
+        if (detailScrollObserver) {
+            detailScrollObserver.disconnect();
+        }
+        // root: null にすることで #info-panel 内スクロールとページ全体スクロールの両方で発火する
+        detailScrollObserver = new IntersectionObserver((entries) => {
+            if (entries.some(entry => entry.isIntersecting)) {
+                appendNextDetailBatch();
+            }
+        }, {
+            root: null,
+            rootMargin: '200px'
+        });
+        detailScrollObserver.observe(sentinel);
+    } else if (detailScrollObserver) {
+        detailScrollObserver.disconnect();
+        detailScrollObserver = null;
+    }
+}
+
+// 詳細表示（初回20件のみ描画し、スクロールで続きを追記）
 function showDetail(data) {
     const detailsDiv = document.getElementById('details');
     const placeholder = document.querySelector('.placeholder');
     if (placeholder) placeholder.style.display = 'none';
 
-    const cardsHtml = data.map((data) => {
-        const index = data.listIndex;
-        
-        // 画面表示用に表記を変換
-        const displayIntensity = data.rawIntensity
-            .replace('5-', '5弱').replace('5+', '5強')
-            .replace('6-', '6弱').replace('6+', '6強');
+    if (detailScrollObserver) {
+        detailScrollObserver.disconnect();
+        detailScrollObserver = null;
+    }
 
-        const d = new Date(data.time);
-        const searchDateStr = `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${d.getHours()}時${d.getMinutes()}分`;
-        const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(searchDateStr + ' ' + data.location + ' 地震')}`;
+    renderedDetailList = Array.isArray(data) ? data : [];
+    renderedDetailCount = 0;
+    detailsDiv.innerHTML = '';
 
-        const isOutOfRange = p2pOldestTimeMs !== null && data.timeMs < p2pOldestTimeMs;
-        
-        const buttonHtml = isOutOfRange
-            ? `<button class="w-full mt-3 bg-navy-700 text-slate-400 text-xs py-2 px-3 rounded cursor-not-allowed opacity-70" disabled>⚠️ API提供期間外（古いデータ）</button>`
-            : `<button class="w-full mt-3 bg-navy-700 hover:bg-navy-600 text-slate-200 text-xs py-2 px-3 rounded transition-colors" onclick="showIntensityData(event, ${index})">▼ 各地の震度詳細を表示</button>`;
-            
-        let badgesHtml = '';
-        if (data.comment === 'データなし') {
-            badgesHtml += `<span class="bg-slate-500 text-white px-2 py-0.5 rounded text-xs font-bold mr-1 inline-block mb-1">情報なし</span>`;
-        } else {
-            if (data.comment.includes('緊急地震速報')) {
-                badgesHtml += `<span class="bg-rose-500 text-white px-2 py-0.5 rounded text-xs font-bold mr-1 inline-block mb-1">🚨 緊急地震速報</span>`;
-            }
-            if (data.comment.includes('津波の心配はありません')) {
-                badgesHtml += `<span class="bg-emerald-500 text-white px-2 py-0.5 rounded text-xs font-bold mr-1 inline-block mb-1">🌊 津波心配なし</span>`;
-            } else if (data.comment.includes('若干の海面変動')) {
-                badgesHtml += `<span class="bg-amber-500 text-white px-2 py-0.5 rounded text-xs font-bold mr-1 inline-block mb-1">🌊 海面変動あり</span>`;
-            } else if (data.comment.includes('津波警報') || data.comment.includes('津波注意報')) {
-                badgesHtml += `<span class="bg-rose-500 text-white px-2 py-0.5 rounded text-xs font-bold mr-1 inline-block mb-1">⚠️ 津波情報発表中</span>`;
-            }
-        }
-
-        const displayDepth = data.depth === 'データなし' ? '-' : (data.depth === 'ごく浅い' || data.depth === '不明') ? data.depth : `${data.depth}km`;
-        
-        // Tailwind用の色判定
-        const colorClass = SHINDO_COLORS[displayIntensity] || 'bg-navy-700 text-white';
-
-        return `
-            <div class="bg-navy-800 border border-navy-700 rounded-lg mb-4 shadow-md overflow-hidden cursor-pointer hover:border-accent transition-colors" onclick="handleCardClick(${index})">
-                <div class="px-4 py-2 flex items-center gap-3 ${colorClass} border-none">
-                    <span class="text-sm font-bold bg-white/20 px-2 py-0.5 rounded backdrop-blur-sm whitespace-nowrap">震度 ${displayIntensity}</span>
-                    <span class="text-[1.05rem] font-bold">${data.location}</span>
-                </div>
-                
-                <div class="p-3 bg-navy-800">
-                    ${badgesHtml ? `<div class="mb-2">${badgesHtml}</div>` : ''}
-                    
-                    <div class="space-y-1.5 text-sm">
-                        <div class="flex justify-between items-center border-b border-navy-700 pb-1.5">
-                            <span class="text-slate-400">発生時刻</span>
-                            <strong class="text-slate-200">${new Date(data.time).toLocaleString('ja-JP', { year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' })}</strong>
-                        </div>
-                        <div class="flex justify-between items-center border-b border-navy-700 pb-1.5">
-                            <span class="text-slate-400">震央</span>
-                            <strong class="text-slate-200">${data.location}</strong>
-                        </div>
-                        <div class="flex justify-between items-center border-b border-navy-700 pb-1.5">
-                            <span class="text-slate-400">規模</span>
-                            <strong class="text-slate-200">M ${data.mag.toFixed(1)}</strong>
-                        </div>
-                        <div class="flex justify-between items-center pb-1">
-                            <span class="text-slate-400">深さ</span>
-                            <strong class="text-slate-200">${displayDepth}</strong>
-                        </div>
-                    </div>
-
-                    ${buttonHtml}
-                    
-                    <div class="mt-2 text-right">
-                        <a href="${searchUrl}" target="_blank" rel="noopener noreferrer" class="text-xs text-accent hover:text-sky-300 underline" onclick="event.stopPropagation();">情報を検索</a>
-                    </div>
-
-                    <div id="intensity-box-${index}" class="hidden mt-3 pt-3 border-t border-navy-700 text-sm"></div>
-                </div>
-            </div>
-        `;
-    }).join('');
-
-    detailsDiv.innerHTML = cardsHtml;
+    appendNextDetailBatch();
 
     const infoPanel = document.getElementById('info-panel');
     if (infoPanel) {
@@ -779,7 +888,7 @@ async function prefetchApiData(skipRedraw = false) {
         }
 
         if (!skipRedraw && typeof currentDataList !== 'undefined' && currentDataList.length > 0) {
-            showDetail(currentDataList.slice(0, 20));
+            showDetail(currentDataList);
         }
         return true;
     } catch (error) {

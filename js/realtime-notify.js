@@ -719,7 +719,7 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 // CSV URLを設定
-const ADVISORY_CSV_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vSn6ZKPAr4mlAX68W1UVmp8wchoAn2qz2yUhCuIop_oI015bBHQPRL9iqZvUB6fAfQbKwWQ5X0QVKYZ/pub?gid=2032210933&single=true&output=csv';
+const ADVISORY_CSV_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vSn6ZKPAr4mlAX68W1UVmp8wchoAn2qz2yUhCuIop_oI015bBHQPRL9iqZvUB6fAfQbKwWQ5X0QVKYZ/pub?gid=1291494570&single=true&output=csv';
 // 「発表中」の情報を有効とみなす期間（7日間）
 const ADVISORY_VALID_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -919,7 +919,7 @@ async function checkSpecialAdvisoriesOnLoad() {
 // 津波情報CSV（GAS収集データ）の読み込み・ポップアップ表示
 // ==========================================
 // ウェブに公開した「津波情報」シートのCSV URLを設定
-const TSUNAMI_CSV_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vSn6ZKPAr4mlAX68W1UVmp8wchoAn2qz2yUhCuIop_oI015bBHQPRL9iqZvUB6fAfQbKwWQ5X0QVKYZ/pub?gid=1897342367&single=true&output=csv';
+const TSUNAMI_CSV_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vSn6ZKPAr4mlAX68W1UVmp8wchoAn2qz2yUhCuIop_oI015bBHQPRL9iqZvUB6fAfQbKwWQ5X0QVKYZ/pub?gid=211362932&single=true&output=csv';
 // 有効期限(ValidDateTime)が空欄の警報・注意報に対する安全用フォールバック期限（24時間）
 const TSUNAMI_FALLBACK_VALID_MS = 24 * 60 * 60 * 1000;
 
