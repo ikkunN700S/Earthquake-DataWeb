@@ -303,7 +303,7 @@ async function loadAllHistoryIfNeeded(startMs) {
     if (resultCountEl) resultCountEl.textContent = '過去の全データを読み込み中...';
 
     try {
-        console.log('📥 検索範囲が直近データを超えているため、全件CSVを読み込みます');
+        console.log('検索範囲が直近データを超えているため、全件CSVを読み込みます');
         allEarthquakes = await fetchEarthquakeCsv(CSV_URL_ALL);
         isAllHistoryLoaded = true;
     } catch (error) {
@@ -403,12 +403,33 @@ document.getElementById('btn-update').addEventListener('click', async (e) => {
     btn.textContent = '更新中...';
     btn.disabled = true;
 
-    try {
-        const useAll = isAllHistoryLoaded || !CSV_URL_RECENT || CSV_URL_RECENT.includes('ここに');
-        allEarthquakes = await fetchEarthquakeCsv(useAll ? CSV_URL_ALL : CSV_URL_RECENT);
+        try {
+        const hasRecentUrl = CSV_URL_RECENT && !CSV_URL_RECENT.includes('ここに');
 
-        if (!useAll && allEarthquakes.length > 0) {
-            recentOldestTimeMs = allEarthquakes[allEarthquakes.length - 1].timeMs;
+        if (hasRecentUrl) {
+            // 常に軽量な直近CSVのみを再取得する
+            const latestRecent = await fetchEarthquakeCsv(CSV_URL_RECENT);
+
+            if (isAllHistoryLoaded) {
+                // 全件読み込み済みの場合は、手元の全件データと最新500件をマージ（重複は時刻＋震央で除外）
+                const mergedMap = new Map();
+                for (const eq of allEarthquakes) {
+                    mergedMap.set(`${eq.time}_${eq.location}`, eq);
+                }
+                for (const eq of latestRecent) {
+                    mergedMap.set(`${eq.time}_${eq.location}`, eq);
+                }
+                allEarthquakes = Array.from(mergedMap.values()).sort((a, b) => b.timeMs - a.timeMs);
+            } else {
+                // 全件未読み込みの場合は、そのまま直近データで上書き
+                allEarthquakes = latestRecent;
+                if (allEarthquakes.length > 0) {
+                    recentOldestTimeMs = allEarthquakes[allEarthquakes.length - 1].timeMs;
+                }
+            }
+        } else {
+            allEarthquakes = await fetchEarthquakeCsv(CSV_URL_ALL);
+            isAllHistoryLoaded = true;
         }
 
         // GASデータとAPI地震データが一致しているか判定し不一致ならばAPIデータ更新
